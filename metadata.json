@@ -1,0 +1,6 @@
+{
+  "name": "LaptopMatch",
+  "description": "Find the right laptop for students based on course, software needs, and budget with explainable trade-offs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
