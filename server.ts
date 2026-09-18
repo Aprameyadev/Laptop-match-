@@ -746,9 +746,17 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`LaptopMatch server running on http://0.0.0.0:${PORT}`);
-  });
+  // Only bind port listener when running as standalone process, not on Vercel Serverless
+  if (!process.env.VERCEL) {
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`LaptopMatch server running on http://0.0.0.0:${PORT}`);
+    });
+  }
 }
 
-startServer();
+// Automatically start server unless imported as a module in serverless functions
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;
