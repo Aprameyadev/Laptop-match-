@@ -4,6 +4,8 @@ import { getRecommendations, calculateLaptopScore } from '../src/engine/scoring.
 import { QuizAnswersSchema, validateRetailerRedirect, ComparisonQuerySchema } from '../src/engine/validation.ts';
 import { db } from '../src/db/store.ts';
 import { QuizAnswers, Laptop } from '../src/types.ts';
+import { buildLaptopMetadata, buildGuideMetadata } from '../src/utils/seo.ts';
+import { getAffiliateOffersForLaptop, getAmazonAssociateTag } from '../src/engine/affiliate.ts';
 
 console.log('--- RUNNING LAPTOPMATCH TEST SUITE ---');
 
@@ -137,4 +139,45 @@ const emptyRecs = getRecommendations([], validQuiz);
 assert.deepStrictEqual(emptyRecs, [], 'Empty catalog must return empty array without crashing');
 console.log('✓ Empty catalog test passed.');
 
-console.log('--- ALL 8 TEST SUITES PASSED SUCCESSFULLY ---');
+// 9. Laptop Detail SEO Meta Generation test
+console.log('9. Testing laptop detail SEO metadata generation...');
+const testLaptop = REAL_LAPTOPS_CATALOG[0];
+const laptopMeta = buildLaptopMetadata(testLaptop);
+assert.ok(laptopMeta.title.includes(testLaptop.brand), 'Laptop title should include brand');
+assert.ok(laptopMeta.title.includes(testLaptop.model), 'Laptop title should include model');
+assert.strictEqual(laptopMeta.canonicalPath, `/laptops/${testLaptop.slug}`);
+assert.strictEqual(laptopMeta.ogType, 'product');
+assert.ok(Array.isArray(laptopMeta.keywords) && laptopMeta.keywords.length > 0);
+assert.ok(laptopMeta.jsonLd && typeof laptopMeta.jsonLd === 'object');
+assert.strictEqual((laptopMeta.jsonLd as any)['@type'], 'Product');
+assert.strictEqual((laptopMeta.jsonLd as any).name, `${testLaptop.brand} ${testLaptop.model}`);
+assert.ok((laptopMeta.jsonLd as any).offers, 'Product Schema.org should include offers');
+console.log('✓ Laptop detail SEO metadata generation passed.');
+
+// 10. Buying Guide SEO Meta Generation test
+console.log('10. Testing buying guide SEO metadata generation...');
+const guideMeta = buildGuideMetadata({
+  slug: 'best-laptops-for-engineering-students',
+  title: 'Best Laptops for Engineering Students (2026)',
+  metaDescription: 'Complete 2026 guide for mechanical, civil, electrical, and aerospace engineering students.',
+  category: 'Major'
+});
+assert.ok(guideMeta.title.includes('Engineering Students'), 'Guide title should contain guide topic');
+assert.strictEqual(guideMeta.canonicalPath, '/best-laptops-for-engineering-students');
+assert.strictEqual(guideMeta.ogType, 'article');
+assert.ok(guideMeta.jsonLd && typeof guideMeta.jsonLd === 'object');
+assert.strictEqual((guideMeta.jsonLd as any)['@type'], 'TechArticle');
+assert.strictEqual((guideMeta.jsonLd as any).headline, 'Best Laptops for Engineering Students (2026)');
+console.log('✓ Buying guide SEO metadata generation passed.');
+
+// 11. Amazon Affiliate Tag & Attribution Verification
+console.log('11. Testing Amazon affiliate tag attribution and link structure...');
+assert.strictEqual(getAmazonAssociateTag(), 'laptopmatch08-21', 'Default Amazon Associate tag must be laptopmatch08-21');
+const testOffers = getAffiliateOffersForLaptop(testLaptop);
+const amazonOffer = testOffers.find(o => o.retailer_id === 'amazon-in');
+assert.ok(amazonOffer, 'Amazon offer must be generated for all laptops');
+assert.ok(amazonOffer.affiliate_url.includes('tag=laptopmatch08-21'), 'Amazon affiliate URL must contain tag=laptopmatch08-21');
+assert.ok(amazonOffer.affiliate_url.startsWith('https://www.amazon.in/s?'), 'Amazon URL must point to secure amazon.in search query');
+console.log('✓ Amazon affiliate tag attribution test passed.');
+
+console.log('--- ALL 11 TEST SUITES PASSED SUCCESSFULLY ---');

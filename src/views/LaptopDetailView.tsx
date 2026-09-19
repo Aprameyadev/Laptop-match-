@@ -36,7 +36,7 @@ import { StudentDiscountCalculator } from '../components/StudentDiscountCalculat
 import { LoanJustificationModal } from '../components/LoanJustificationModal.tsx';
 import { PriceDropAlertModal } from '../components/PriceDropAlertModal.tsx';
 import { getDealForLaptop } from '../engine/deals.ts';
-import { usePageMetadata, buildLaptopMetadata } from '../utils/seo.ts';
+import { useLaptopMetadata } from '../utils/seo.ts';
 
 export function LaptopDetailView({ slug }: { slug: string }) {
   const { navigate } = useRouter();
@@ -49,7 +49,7 @@ export function LaptopDetailView({ slug }: { slug: string }) {
   const deal = laptop ? getDealForLaptop(laptop.slug) : undefined;
 
   // Dynamically inject unique meta titles, descriptions, OpenGraph, Twitter, canonical, and Schema.org
-  usePageMetadata(laptop ? buildLaptopMetadata(laptop) : null);
+  useLaptopMetadata(laptop);
 
   useEffect(() => {
     // Look up in database

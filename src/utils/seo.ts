@@ -25,7 +25,14 @@ export interface MetaConfig {
   keywords?: string[];
 }
 
-const DEFAULT_ORIGIN = typeof window !== 'undefined' ? window.location.origin : 'https://laptopmatch.app';
+export function getSiteOrigin(): string {
+  if (typeof window !== 'undefined' && window.location && window.location.origin) {
+    return window.location.origin;
+  }
+  return 'https://laptopmatch.app';
+}
+
+const DEFAULT_ORIGIN = getSiteOrigin();
 const DEFAULT_IMAGE = `${DEFAULT_ORIGIN}/favicon.svg`;
 const SITE_NAME = 'LaptopMatch';
 
@@ -322,3 +329,40 @@ export function buildGuideMetadata(guide: {
     keywords
   };
 }
+
+/**
+ * Dedicated hook for laptop detail pages.
+ * Accepts a Laptop or null/undefined, automatically computes rich OpenGraph, Twitter, and Schema.org metadata.
+ */
+export function useLaptopMetadata(laptop: Parameters<typeof buildLaptopMetadata>[0] | null | undefined): void {
+  useEffect(() => {
+    if (!laptop) return;
+    const config = buildLaptopMetadata(laptop);
+    const cleanup = applyPageMetadata(config);
+    return cleanup;
+  }, [
+    laptop?.slug,
+    laptop?.brand,
+    laptop?.model,
+    ('reference_price_inr' in (laptop || {})) ? (laptop as any).reference_price_inr : undefined,
+    laptop?.ram
+  ]);
+}
+
+/**
+ * Dedicated hook for buying guide pages.
+ * Accepts a Guide configuration, automatically computes rich Article, OpenGraph, and Schema.org metadata.
+ */
+export function useGuideMetadata(guide: Parameters<typeof buildGuideMetadata>[0] | null | undefined): void {
+  useEffect(() => {
+    if (!guide) return;
+    const config = buildGuideMetadata(guide);
+    const cleanup = applyPageMetadata(config);
+    return cleanup;
+  }, [
+    guide?.slug,
+    guide?.title,
+    guide?.metaDescription
+  ]);
+}
+

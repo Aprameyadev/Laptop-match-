@@ -19,7 +19,7 @@ import {
 import { MonetizationSettings, AffiliateClickEvent } from '../types.ts';
 
 const DEFAULT_SETTINGS: MonetizationSettings = {
-  amazonAssociateTag: 'laptopmatch-21',
+  amazonAssociateTag: 'laptopmatch08-21',
   earnKaroPublisherId: 'EK-IN-88219',
   flipkartAffiliateId: 'laptopmatch',
   cuelinksPublisherId: 'CL-88910',

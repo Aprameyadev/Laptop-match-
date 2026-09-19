@@ -5,6 +5,23 @@ import { Laptop, AffiliateOffer } from '../types.ts';
  * Generates verified partner links with clear disclosure and tracking attribution.
  */
 
+export function getAmazonAssociateTag(): string {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const saved = localStorage.getItem('laptopmatch_monetization_settings');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.amazonAssociateTag && typeof parsed.amazonAssociateTag === 'string' && parsed.amazonAssociateTag.trim()) {
+          return parsed.amazonAssociateTag.trim();
+        }
+      }
+    } catch {
+      // fallback
+    }
+  }
+  return 'laptopmatch08-21';
+}
+
 export const AFFILIATE_PARTNER_CONFIGS = [
   {
     id: 'amazon-in',
@@ -13,11 +30,12 @@ export const AFFILIATE_PARTNER_CONFIGS = [
     type: 'marketplace',
     badge: 'Amazon Partner',
     disclosure_badge: 'Amazon Associate Program',
-    associateTag: 'laptopmatch-21',
+    associateTag: 'laptopmatch08-21',
     supportedBrands: ['all'],
     buildUrl: (laptop: Laptop) => {
+      const tag = getAmazonAssociateTag();
       const query = `${laptop.brand} ${laptop.model}`;
-      return `https://www.amazon.in/s?k=${encodeURIComponent(query)}&tag=laptopmatch-21`;
+      return `https://www.amazon.in/s?k=${encodeURIComponent(query)}&tag=${encodeURIComponent(tag)}`;
     }
   },
   {

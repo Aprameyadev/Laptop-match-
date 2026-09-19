@@ -4,7 +4,7 @@ import { REAL_LAPTOPS_CATALOG } from '../data/laptops.ts';
 import { Laptop } from '../types.ts';
 import { getAffiliateOffersForLaptop, getPrimaryAffiliateOffer } from '../engine/affiliate.ts';
 import { useAuth } from '../context/AuthContext.tsx';
-import { usePageMetadata, buildGuideMetadata } from '../utils/seo.ts';
+import { useGuideMetadata, usePageMetadata } from '../utils/seo.ts';
 import {
   Wrench,
   Code2,
@@ -239,7 +239,7 @@ export function GuideView({ guideKey }: { guideKey: string }) {
   const [saveStatus, setSaveStatus] = useState<Record<string, boolean>>({});
 
   // SEO: Dynamically inject unique meta titles, descriptions, OpenGraph, Twitter, canonical, and Schema.org
-  usePageMetadata(buildGuideMetadata(guide));
+  useGuideMetadata(guide);
 
   // Handle Save Laptop Toggle
   const handleSaveToggle = async (slug: string) => {
@@ -252,38 +252,8 @@ export function GuideView({ guideKey }: { guideKey: string }) {
     }
   };
 
-  // Structured JSON-LD Data for SEO
-  const jsonLdData = {
-    "@context": "https://schema.org",
-    "@type": "TechArticle",
-    "headline": guide.title,
-    "description": guide.metaDescription,
-    "author": {
-      "@type": "Organization",
-      "name": "LaptopMatch Technical Review Team"
-    },
-    "publisher": {
-      "@type": "Organization",
-      "name": "LaptopMatch",
-      "logo": {
-        "@type": "ImageObject",
-        "url": "https://laptopmatch.app/favicon.svg"
-      }
-    },
-    "datePublished": "2026-08-01",
-    "dateModified": "2026-09-14",
-    "inLanguage": "en-US",
-    "mainEntityOfPage": `https://laptopmatch.app/${guide.slug}`
-  };
-
   return (
     <article className="py-10 sm:py-16 bg-stone-50 min-h-screen text-stone-900">
-      {/* Inject SEO JSON-LD Structured Data */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdData) }}
-      />
-
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Breadcrumb Navigation */}
