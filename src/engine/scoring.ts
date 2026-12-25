@@ -1,4 +1,4 @@
-import { Laptop, QuizAnswers, RecommendationResult, RecommendationCategory, ScoreBreakdown } from '../types.ts';
+import type { Laptop, QuizAnswers, RecommendationResult, RecommendationCategory, ScoreBreakdown } from '../types.ts';
 
 /**
  * Deterministic, explainable recommendation engine for student laptops.

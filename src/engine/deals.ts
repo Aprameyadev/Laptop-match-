@@ -1,5 +1,5 @@
 import { REAL_LAPTOPS_CATALOG } from '../data/laptops.ts';
-import { Laptop, StudentDeal } from '../types.ts';
+import type { Laptop, StudentDeal } from '../types.ts';
 
 /**
  * Deal & Price Drop Computation Engine for Indian College Students

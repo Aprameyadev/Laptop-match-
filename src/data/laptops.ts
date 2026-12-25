@@ -1,4 +1,4 @@
-import { Laptop, Retailer, LaptopPrice } from '../types.ts';
+import type { Laptop, Retailer, LaptopPrice } from '../types.ts';
 
 export const RETAILER_ALLOWLIST: Retailer[] = [
   { id: 'ret-apple', name: 'Apple Official Store', domain: 'apple.com', is_allowed: true, region: 'Global', official_partner: false },

@@ -1,4 +1,4 @@
-import { Laptop } from '../types.ts';
+import type { Laptop } from '../types.ts';
 
 export interface SoftwareProfile {
   id: string;

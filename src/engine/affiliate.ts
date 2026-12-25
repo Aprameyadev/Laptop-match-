@@ -1,4 +1,4 @@
-import { Laptop, AffiliateOffer } from '../types.ts';
+import type { Laptop, AffiliateOffer } from '../types.ts';
 
 /**
  * Partner Retailer Affiliate Generator for LaptopMatch
