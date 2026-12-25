@@ -1,14 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, 
   Bell, 
   CheckCircle2, 
-  Sparkles, 
+  AlertCircle,
   TrendingDown, 
   Smartphone, 
   Mail, 
-  Share2, 
-  ExternalLink 
+  Share2
 } from 'lucide-react';
 import { Laptop, StudentDeal } from '../types.ts';
 
@@ -20,25 +19,42 @@ interface PriceDropAlertModalProps {
 }
 
 export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDropAlertModalProps) {
-  const currentPrice = deal?.deal_price_inr || laptop.reference_price_inr || 65000;
-  const suggestedTarget = Math.round(currentPrice * 0.92); // 8% lower target
+  const knownPrice = deal?.deal_price_inr ?? laptop.reference_price_inr ?? null;
+  const sliderBaseline = knownPrice ?? 60000;
+  const suggestedTarget = Math.round(sliderBaseline * 0.92);
 
   const [targetPrice, setTargetPrice] = useState<number>(suggestedTarget);
-  const [contactType, setContactType] = useState<'whatsapp' | 'email'>('whatsapp');
+  const [contactType, setContactType] = useState<'whatsapp' | 'email'>('email');
   const [contactValue, setContactValue] = useState('');
-  const [status, setStatus] = useState<'idle' | 'submitting' | 'success'>('idle');
-  const [copiedShare, setCopiedShare] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTargetPrice(suggestedTarget);
+    setStatus('idle');
+    setErrorMessage(null);
+  }, [laptop.slug, suggestedTarget, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!contactValue.trim()) return;
+    const trimmedContact = contactValue.trim();
+    if (!trimmedContact) return;
 
     setStatus('submitting');
+    setErrorMessage(null);
 
     try {
-      // Send to backend API
       const res = await fetch('/api/alerts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -47,38 +63,58 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
           laptop_slug: laptop.slug,
           laptop_name: `${laptop.brand} ${laptop.model}`,
           target_price_inr: targetPrice,
-          current_price_inr: currentPrice,
+          ...(knownPrice ? { current_price_inr: knownPrice } : {}),
           contact_type: contactType,
-          contact_value: contactValue
+          contact_value: trimmedContact
         })
       });
 
-      // Also save to localStorage for client persistence
-      const existingAlerts = JSON.parse(localStorage.getItem('laptopmatch_price_alerts') || '[]');
-      existingAlerts.push({
-        id: `alert-${Date.now()}`,
-        laptop_slug: laptop.slug,
-        laptop_name: `${laptop.brand} ${laptop.model}`,
-        target_price_inr: targetPrice,
-        contact_type: contactType,
-        contact_value: contactValue,
-        created_at: new Date().toISOString()
-      });
-      localStorage.setItem('laptopmatch_price_alerts', JSON.stringify(existingAlerts));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatus('error');
+        setErrorMessage(data.error || 'Could not save your alert. Please check your contact details and try again.');
+        return;
+      }
+
+      try {
+        const raw = localStorage.getItem('laptopmatch_price_alerts');
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        const existingAlerts = Array.isArray(parsed) ? parsed : [];
+        existingAlerts.push({
+          id: data?.alert?.id || `alert-${Date.now()}`,
+          laptop_slug: laptop.slug,
+          laptop_name: `${laptop.brand} ${laptop.model}`,
+          target_price_inr: targetPrice,
+          contact_type: contactType,
+          contact_value: trimmedContact,
+          created_at: new Date().toISOString()
+        });
+        localStorage.setItem('laptopmatch_price_alerts', JSON.stringify(existingAlerts));
+      } catch {
+        // Ignore storage quota errors once server succeeded
+      }
 
       setStatus('success');
-    } catch (err) {
-      console.error(err);
-      setStatus('success'); // Fallback gracefully in preview
+    } catch {
+      setStatus('error');
+      setErrorMessage('Network error while saving your alert. Please try again.');
     }
   };
 
-  // WhatsApp batch share text
-  const shareText = `🔥 Laptop Deal Alert for College: ${laptop.brand} ${laptop.model} is currently ₹${currentPrice.toLocaleString('en-IN')} (Targeting drop to ₹${targetPrice.toLocaleString('en-IN')}). Checked academic syllabus tests here: ${window.location.origin}/laptop/${laptop.slug}`;
+  const priceCopy = knownPrice ? `currently around ₹${knownPrice.toLocaleString('en-IN')}` : 'live price on retailer';
+  const shareText = `Laptop Deal Alert for College: ${laptop.brand} ${laptop.model} (${priceCopy}, target ₹${targetPrice.toLocaleString('en-IN')}). Checked specs & syllabus fit here: ${window.location.origin}/laptops/${laptop.slug}`;
   const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="price-alert-modal-title"
+      className="fixed inset-0 z-50 overflow-y-auto bg-stone-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-stone-200 overflow-hidden">
         
         {/* Header */}
@@ -88,17 +124,19 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
               <Bell className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-stone-900">
-                Instant Price Drop Alert
+              <h3 id="price-alert-modal-title" className="text-sm font-bold text-stone-900">
+                Price Drop Alert
               </h3>
               <p className="text-[11px] text-stone-500">
-                Never overpay — get notified the moment flash sales drop
+                Save your target price for this laptop
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close price drop alert modal"
             className="p-1 rounded-lg text-stone-400 hover:text-stone-700 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -114,14 +152,13 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
               </div>
               <div>
                 <h4 className="text-lg font-bold text-stone-900">
-                  Price Alert Activated!
+                  Price Alert Saved
                 </h4>
                 <p className="text-xs text-stone-600 max-w-sm mx-auto mt-1 leading-relaxed">
-                  We're monitoring Amazon India, Flipkart, and {laptop.brand} Store every hour. The second <span className="font-semibold">{laptop.brand} {laptop.model}</span> hits or drops below <span className="font-black text-emerald-700">₹{targetPrice.toLocaleString('en-IN')}</span>, we will ping you on {contactType === 'whatsapp' ? 'WhatsApp' : 'Email'}.
+                  We saved your target price of <span className="font-black text-emerald-700">₹{targetPrice.toLocaleString('en-IN')}</span> for <span className="font-semibold">{laptop.brand} {laptop.model}</span> ({contactType === 'whatsapp' ? 'WhatsApp' : 'Email'}). Automated live retailer monitoring is not connected in this preview, so please check retailer links during major sales.
                 </p>
               </div>
 
-              {/* Share to WhatsApp button */}
               <div className="pt-2">
                 <a
                   href={whatsappUrl}
@@ -130,7 +167,7 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow transition-colors cursor-pointer"
                 >
                   <Share2 className="w-3.5 h-3.5" />
-                  <span>Share this Price Alert to Batch WhatsApp</span>
+                  <span>Share this Target Price on WhatsApp</span>
                 </a>
               </div>
 
@@ -146,31 +183,41 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
-              
+              {status === 'error' && errorMessage && (
+                <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
+
               {/* Device Overview Card */}
-              <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/80 flex items-center justify-between">
+              <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/80 flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-stone-400">Monitoring Device</span>
+                  <span className="text-[10px] uppercase font-bold text-stone-400">Selected Laptop</span>
                   <div className="text-xs font-bold text-stone-900">
                     {laptop.brand} {laptop.model}
                   </div>
                   <div className="text-[11px] text-stone-500">
-                    Current Market Price: <span className="font-semibold text-stone-800">₹{currentPrice.toLocaleString('en-IN')}</span>
+                    {knownPrice ? (
+                      <>Reference Price: <span className="font-semibold text-stone-800">₹{knownPrice.toLocaleString('en-IN')}</span></>
+                    ) : (
+                      <span>Live market price unavailable — set your own target</span>
+                    )}
                   </div>
                 </div>
 
-                <div className="text-right">
+                <div className="text-right shrink-0">
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
                     <TrendingDown className="w-3 h-3" />
-                    <span>Price Tracker</span>
+                    <span>Price Goal</span>
                   </span>
                 </div>
               </div>
 
-              {/* Target Price Slider & Input */}
+              {/* Target Price Slider */}
               <div>
                 <div className="flex justify-between items-center mb-1.5">
-                  <label className="text-xs font-bold text-stone-700">
+                  <label htmlFor="price-alert-target-slider" className="text-xs font-bold text-stone-700">
                     Alert me when price drops under:
                   </label>
                   <span className="text-sm font-black text-emerald-600">
@@ -179,9 +226,10 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
                 </div>
 
                 <input
+                  id="price-alert-target-slider"
                   type="range"
-                  min={Math.round(currentPrice * 0.7)}
-                  max={currentPrice}
+                  min={Math.max(15000, Math.round(sliderBaseline * 0.7))}
+                  max={sliderBaseline}
                   step={500}
                   value={targetPrice}
                   onChange={e => setTargetPrice(Number(e.target.value))}
@@ -189,34 +237,22 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
                 />
 
                 <div className="flex justify-between text-[10px] text-stone-400 mt-1">
-                  <span>Dream Price (30% off)</span>
-                  <span>Suggested (8% off): ₹{suggestedTarget.toLocaleString('en-IN')}</span>
-                  <span>Current Price</span>
+                  <span>30% below ref</span>
+                  <span>Suggested: ₹{suggestedTarget.toLocaleString('en-IN')}</span>
+                  <span>Reference</span>
                 </div>
               </div>
 
               {/* Contact Method Selector */}
               <div>
-                <label className="text-xs font-bold text-stone-700 block mb-1.5">
-                  Send Instant Alert via:
-                </label>
+                <span className="text-xs font-bold text-stone-700 block mb-1.5">
+                  Preferred contact method:
+                </span>
 
                 <div className="grid grid-cols-2 gap-2 mb-2">
                   <button
                     type="button"
-                    onClick={() => setContactType('whatsapp')}
-                    className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
-                      contactType === 'whatsapp'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
-                        : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300'
-                    }`}
-                  >
-                    <Smartphone className="w-4 h-4 text-emerald-600" />
-                    <span>WhatsApp</span>
-                  </button>
-
-                  <button
-                    type="button"
+                    aria-pressed={contactType === 'email'}
                     onClick={() => setContactType('email')}
                     className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
                       contactType === 'email'
@@ -227,9 +263,27 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
                     <Mail className="w-4 h-4 text-amber-600" />
                     <span>Email</span>
                   </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={contactType === 'whatsapp'}
+                    onClick={() => setContactType('whatsapp')}
+                    className={`flex items-center justify-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
+                      contactType === 'whatsapp'
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+                        : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300'
+                    }`}
+                  >
+                    <Smartphone className="w-4 h-4 text-emerald-600" />
+                    <span>WhatsApp</span>
+                  </button>
                 </div>
 
+                <label htmlFor="price-alert-contact-input" className="sr-only">
+                  {contactType === 'whatsapp' ? 'WhatsApp phone number' : 'Email address'}
+                </label>
                 <input
+                  id="price-alert-contact-input"
                   type={contactType === 'whatsapp' ? 'tel' : 'email'}
                   required
                   placeholder={contactType === 'whatsapp' ? '+91 98765 43210 (WhatsApp number)' : 'student@college.edu'}
@@ -238,7 +292,7 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
                   className="w-full px-3.5 py-2.5 bg-white border border-stone-300 rounded-xl text-xs font-medium text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
                 />
                 <p className="text-[10px] text-stone-400 mt-1">
-                  Zero spam promise. Only 1 alert is sent when the genuine retailer price drops.
+                  Zero spam. Your target price is saved locally and on the server.
                 </p>
               </div>
 
@@ -251,7 +305,7 @@ export function PriceDropAlertModal({ laptop, deal, isOpen, onClose }: PriceDrop
                 >
                   <Bell className="w-4 h-4 text-amber-400" />
                   <span>
-                    {status === 'submitting' ? 'Activating Monitor...' : `Set Alert for ₹${targetPrice.toLocaleString('en-IN')}`}
+                    {status === 'submitting' ? 'Saving Alert...' : `Save Alert for ₹${targetPrice.toLocaleString('en-IN')}`}
                   </span>
                 </button>
               </div>

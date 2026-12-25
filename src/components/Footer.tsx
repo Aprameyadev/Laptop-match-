@@ -107,7 +107,7 @@ export function Footer() {
             <div>
               <span className="font-bold text-stone-200 block mb-1">The LaptopMatch Independence Charter:</span>
               “LaptopMatch provides 100% deterministic, unbiased academic hardware recommendations. No computer manufacturer or merchant can pay for top placement, boosted match percentages, or review tampering. Always verify final specifications and pricing with the retailer before purchasing.”
-              <span className="block mt-1 text-stone-500">
+              <span className="block mt-1 text-stone-400">
                 Notice: All current catalog entries are labeled “Development data”. To prevent misleading prices, live prices display “Price unavailable” until a verified real-time retailer feed is connected.
               </span>
             </div>
@@ -115,7 +115,7 @@ export function Footer() {
         </div>
 
         {/* Copyright */}
-        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-stone-500 gap-4">
+        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-stone-400 gap-4">
           <p>© {new Date().getFullYear()} LaptopMatch™. The Academic Computing Authority. Built for students.</p>
           <div className="flex items-center gap-4 font-mono text-[11px]">
             <span>Deterministic Scoring</span>

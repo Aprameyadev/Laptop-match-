@@ -1,6 +1,5 @@
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { db } from './src/db/store.ts';
 import { 
   QuizAnswersSchema, 
@@ -13,35 +12,76 @@ import {
   ResetPasswordSchema,
   ChangePasswordSchema,
   SaveLaptopSchema,
-  SaveQuizResultSchema
+  SaveQuizResultSchema,
+  PriceAlertSchema,
+  ChatRequestSchema
 } from './src/engine/validation.ts';
 import { getRecommendations } from './src/engine/scoring.ts';
 import { hashPassword, verifyPassword, generateSecureToken } from './src/server/auth.ts';
-import { getAffiliateOffersForLaptop, getPrimaryAffiliateOffer, AFFILIATE_PARTNER_CONFIGS } from './src/engine/affiliate.ts';
+import { getAffiliateOffersForLaptop, getPrimaryAffiliateOffer, AFFILIATE_PARTNER_CONFIGS, getAmazonAssociateTag, buildAmazonAffiliateUrl } from './src/engine/affiliate.ts';
 import { getAllStudentDeals } from './src/engine/deals.ts';
-import { generateChatResponse, ChatRole } from './src/server/gemini.ts';
+import { generateChatResponse } from './src/server/gemini.ts';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+const ADMIN_EMAILS = new Set(
+  (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
 
 // Security & Parsing Middleware
 app.use(express.json({ limit: '64kb' }));
-app.use((req: Request, res: Response, next: NextFunction) => {
+app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (IS_PROD) {
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    );
+  }
   next();
 });
 
-// Simple in-memory sliding window rate limiter
+// Bounded in-memory sliding window rate limiter with periodic expiry cleanup
+const MAX_RATE_LIMIT_KEYS = 10000;
 const ipRequests = new Map<string, { count: number; resetAt: number }>();
-function rateLimiter(limit: number, windowMs: number) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'anonymous';
-    const now = Date.now();
-    const record = ipRequests.get(ip);
 
+function pruneRateLimits(now: number) {
+  for (const [key, record] of ipRequests.entries()) {
+    if (now > record.resetAt) {
+      ipRequests.delete(key);
+    }
+  }
+  while (ipRequests.size > MAX_RATE_LIMIT_KEYS) {
+    const oldestKey = ipRequests.keys().next().value;
+    if (oldestKey === undefined) break;
+    ipRequests.delete(oldestKey);
+  }
+}
+
+function rateLimiter(limit: number, windowMs: number, scope: string = 'global') {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || 'anonymous';
+    const key = `${scope}:${ip}`;
+    const now = Date.now();
+
+    if (ipRequests.size > MAX_RATE_LIMIT_KEYS) {
+      pruneRateLimits(now);
+    }
+
+    const record = ipRequests.get(key);
     if (!record || now > record.resetAt) {
-      ipRequests.set(ip, { count: 1, resetAt: now + windowMs });
+      ipRequests.set(key, { count: 1, resetAt: now + windowMs });
       return next();
     }
 
@@ -55,6 +95,41 @@ function rateLimiter(limit: number, windowMs: number) {
     record.count += 1;
     next();
   };
+}
+
+// Global baseline limiter across all API routes
+app.use('/api', rateLimiter(180, 60 * 1000, 'api-global'));
+
+// Memoize static student deals catalog for fast repeated reads
+let cachedDeals: ReturnType<typeof getAllStudentDeals> | null = null;
+function getCachedDeals() {
+  if (!cachedDeals) {
+    cachedDeals = getAllStudentDeals();
+  }
+  return cachedDeals;
+}
+
+function getSiteOrigin(req: Request): string {
+  const configured = process.env.PUBLIC_SITE_URL?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // fall through to safe default
+    }
+  }
+  const host = req.get('host');
+  if (host && /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(host)) {
+    return `${req.protocol === 'http' && host.startsWith('localhost') ? 'http' : 'https'}://${host}`;
+  }
+  return 'https://laptop-match-eight.vercel.app';
+}
+
+function isAdminUser(email: string): boolean {
+  return ADMIN_EMAILS.has(email.toLowerCase().trim());
 }
 
 // Authentication Middleware
@@ -98,11 +173,25 @@ app.get('/api/health', (req: Request, res: Response) => {
 // 2. Laptops list with optional filtering
 app.get('/api/laptops', (req: Request, res: Response) => {
   try {
-    const maxBudget = req.query.budget ? parseInt(req.query.budget as string, 10) : undefined;
-    const brand = req.query.brand ? (req.query.brand as string) : undefined;
+    let maxBudget: number | undefined;
+    if (req.query.budget !== undefined) {
+      const rawBudget = String(req.query.budget).trim();
+      if (!/^\d+$/.test(rawBudget)) {
+        return res.status(400).json({ error: 'Budget parameter must be a positive integer.' });
+      }
+      const parsedBudget = Number(rawBudget);
+      if (!Number.isFinite(parsedBudget) || parsedBudget <= 0 || parsedBudget > 10000000) {
+        return res.status(400).json({ error: 'Budget parameter must be between 1 and 10,000,000.' });
+      }
+      maxBudget = parsedBudget;
+    }
+    const brand = typeof req.query.brand === 'string' && req.query.brand.trim()
+      ? req.query.brand.trim().slice(0, 60)
+      : undefined;
     const laptops = db.getLaptopsByFilter({ maxPrice: maxBudget, brand });
+    res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
     res.json({ data: laptops, total: laptops.length });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to retrieve laptops catalog.' });
   }
 });
@@ -117,14 +206,15 @@ app.get('/api/laptops/:slug', (req: Request, res: Response) => {
     }
     const sources = db.getSourcesForLaptop(laptop.id);
     const prices = db.getPricesForLaptop(laptop.id);
+    res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
     res.json({ data: laptop, sources, prices });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Internal error loading laptop details.' });
   }
 });
 
 // 4. Recommendation calculation endpoint with schema validation and rate limiting
-app.post('/api/recommendations', rateLimiter(25, 60000), (req: Request, res: Response) => {
+app.post('/api/recommendations', rateLimiter(25, 60000, 'recommendations'), (req: Request, res: Response) => {
   try {
     const parseResult = QuizAnswersSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -192,23 +282,23 @@ app.get('/api/compare', (req: Request, res: Response) => {
 });
 
 // 6. Safe retailer redirect with strict domain allowlist
-app.get('/api/redirect', (req: Request, res: Response) => {
+app.get('/api/redirect', rateLimiter(60, 60000, 'redirect'), (req: Request, res: Response) => {
   const targetUrl = req.query.url;
   if (!targetUrl || typeof targetUrl !== 'string') {
     return res.status(400).send('Missing target URL parameter.');
   }
 
   const check = validateRetailerRedirect(targetUrl);
-  if (!check.isValid) {
+  if (!check.isValid || !check.url) {
     return res.status(403).send(`Redirect blocked: ${check.error || 'Untrusted domain'}`);
   }
 
-  // Safe redirect to retailer official site
-  res.redirect(302, targetUrl);
+  // Safe redirect using normalized URL
+  res.redirect(302, check.url);
 });
 
 // 7. Contact form submission
-app.post('/api/contact', rateLimiter(10, 60000), (req: Request, res: Response) => {
+app.post('/api/contact', rateLimiter(10, 60000, 'contact'), (req: Request, res: Response) => {
   try {
     const parseResult = ContactFormSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -233,7 +323,7 @@ app.post('/api/contact', rateLimiter(10, 60000), (req: Request, res: Response) =
 // ----------------------------------------------------
 
 // Sign Up
-app.post('/api/auth/signup', rateLimiter(15, 60000), (req: Request, res: Response) => {
+app.post('/api/auth/signup', rateLimiter(15, 60000, 'auth-signup'), async (req: Request, res: Response) => {
   try {
     const parseResult = SignupSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -252,7 +342,7 @@ app.post('/api/auth/signup', rateLimiter(15, 60000), (req: Request, res: Respons
       });
     }
 
-    const { hash, salt } = hashPassword(password);
+    const { hash, salt } = await hashPassword(password);
     const userProfile = db.createUser({
       name,
       email,
@@ -268,13 +358,13 @@ app.post('/api/auth/signup', rateLimiter(15, 60000), (req: Request, res: Respons
       user: userProfile,
       token
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to create user account.' });
   }
 });
 
 // Log In
-app.post('/api/auth/login', rateLimiter(20, 60000), (req: Request, res: Response) => {
+app.post('/api/auth/login', rateLimiter(20, 60000, 'auth-login'), async (req: Request, res: Response) => {
   try {
     const parseResult = LoginSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -293,7 +383,7 @@ app.post('/api/auth/login', rateLimiter(20, 60000), (req: Request, res: Response
       });
     }
 
-    const isValid = verifyPassword(password, user.password_hash, user.password_salt);
+    const isValid = await verifyPassword(password, user.password_hash, user.password_salt);
     if (!isValid) {
       return res.status(401).json({
         error: 'Invalid email or password.',
@@ -309,7 +399,7 @@ app.post('/api/auth/login', rateLimiter(20, 60000), (req: Request, res: Response
       user: db.sanitizeUser(user),
       token
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to authenticate user.' });
   }
 });
@@ -333,7 +423,7 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
 });
 
 // Request Password Reset
-app.post('/api/auth/forgot-password', rateLimiter(10, 60000), (req: Request, res: Response) => {
+app.post('/api/auth/forgot-password', rateLimiter(10, 60000, 'auth-forgot'), (req: Request, res: Response) => {
   try {
     const parseResult = ForgotPasswordSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -346,20 +436,24 @@ app.post('/api/auth/forgot-password', rateLimiter(10, 60000), (req: Request, res
     const resetToken = generateSecureToken(24);
     const record = db.createPasswordResetToken(email, resetToken);
 
-    // In a production setup, this would dispatch an email. In sandbox mode, we return the token
-    // so the student can complete password reset immediately without real SMTP.
-    res.json({
+    const payload: { success: boolean; message: string; resetToken?: string } = {
       success: true,
-      message: 'If an account exists with that email address, password reset instructions have been generated.',
-      resetToken: record ? record.token : undefined
-    });
-  } catch (error) {
+      message: 'If an account exists with that email address, password reset instructions have been sent.'
+    };
+
+    // Only return a sandbox reset token when explicitly opted in outside production
+    if (!IS_PROD && process.env.ALLOW_SANDBOX_RESET === 'true' && record) {
+      payload.resetToken = record.token;
+    }
+
+    res.json(payload);
+  } catch {
     res.status(500).json({ error: 'Failed to initiate password reset.' });
   }
 });
 
 // Reset Password with Token
-app.post('/api/auth/reset-password', rateLimiter(10, 60000), (req: Request, res: Response) => {
+app.post('/api/auth/reset-password', rateLimiter(10, 60000, 'auth-reset'), async (req: Request, res: Response) => {
   try {
     const parseResult = ResetPasswordSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -378,21 +472,22 @@ app.post('/api/auth/reset-password', rateLimiter(10, 60000), (req: Request, res:
       });
     }
 
-    const { hash, salt } = hashPassword(newPassword);
+    const { hash, salt } = await hashPassword(newPassword);
     db.updateUserPassword(record.user_id, hash, salt);
     db.markPasswordResetUsed(token);
+    db.deleteUserSessions(record.user_id);
 
     res.json({
       success: true,
       message: 'Your password has been successfully reset. You can now log in with your new credentials.'
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to reset password.' });
   }
 });
 
 // Change Password (Authenticated)
-app.post('/api/auth/change-password', authenticateUser, (req: Request, res: Response) => {
+app.post('/api/auth/change-password', authenticateUser, async (req: Request, res: Response) => {
   try {
     const parseResult = ChangePasswordSchema.safeParse(req.body);
     if (!parseResult.success) {
@@ -403,9 +498,10 @@ app.post('/api/auth/change-password', authenticateUser, (req: Request, res: Resp
     }
 
     const user = (req as any).user;
+    const currentSession = (req as any).session;
     const { currentPassword, newPassword } = parseResult.data;
 
-    const isMatch = verifyPassword(currentPassword, user.password_hash, user.password_salt);
+    const isMatch = await verifyPassword(currentPassword, user.password_hash, user.password_salt);
     if (!isMatch) {
       return res.status(400).json({
         error: 'Your current password does not match our records.',
@@ -413,14 +509,15 @@ app.post('/api/auth/change-password', authenticateUser, (req: Request, res: Resp
       });
     }
 
-    const { hash, salt } = hashPassword(newPassword);
+    const { hash, salt } = await hashPassword(newPassword);
     db.updateUserPassword(user.id, hash, salt);
+    db.deleteUserSessions(user.id, currentSession?.token);
 
     res.json({
       success: true,
       message: 'Password updated successfully.'
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to update password.' });
   }
 });
@@ -506,16 +603,17 @@ app.delete('/api/user/saved-results/:id', authenticateUser, (req: Request, res: 
 // AFFILIATE OFFERS & DEALS RADAR API
 // ----------------------------------------------------
 
-app.get('/api/deals', (req: Request, res: Response) => {
+app.get('/api/deals', (_req: Request, res: Response) => {
   try {
-    const deals = getAllStudentDeals();
+    const deals = getCachedDeals();
+    res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
     res.json({
       success: true,
       count: deals.length,
       deals,
       verified_at: new Date().toISOString()
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to retrieve student deals.' });
   }
 });
@@ -528,6 +626,7 @@ app.get('/api/affiliate/offers/:slug', (req: Request, res: Response) => {
 
   const offers = getAffiliateOffersForLaptop(laptop);
   const primary = getPrimaryAffiliateOffer(laptop);
+  res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
   res.json({
     laptop_slug: laptop.slug,
     laptop_model: laptop.model,
@@ -538,44 +637,61 @@ app.get('/api/affiliate/offers/:slug', (req: Request, res: Response) => {
 });
 
 // Real-Time Outbound Affiliate Redirect & Click Tracker
-app.get('/api/affiliate/redirect', (req: Request, res: Response) => {
-  const laptopSlug = req.query.laptop_slug as string;
-  const partnerId = (req.query.partner_id as string) || 'amazon-in';
+app.get('/api/affiliate/redirect', rateLimiter(60, 60000, 'affiliate-redirect'), (req: Request, res: Response) => {
+  const laptopSlug = typeof req.query.laptop_slug === 'string' ? req.query.laptop_slug.trim() : '';
+  const requestedPartnerId = typeof req.query.partner_id === 'string' ? req.query.partner_id.trim() : 'amazon-in';
+  const activeAmazonTag = getAmazonAssociateTag();
 
   if (!laptopSlug) {
-    return res.redirect(302, 'https://www.amazon.in/?tag=laptopmatch-21');
+    return res.redirect(302, `https://www.amazon.in/?tag=${encodeURIComponent(activeAmazonTag)}`);
   }
 
   const laptop = db.getLaptopBySlug(laptopSlug);
   if (!laptop) {
-    return res.redirect(302, 'https://www.amazon.in/?tag=laptopmatch-21');
+    return res.redirect(302, `https://www.amazon.in/?tag=${encodeURIComponent(activeAmazonTag)}`);
   }
 
+  // Strictly match partner_id against configured allowlist
+  const partner = AFFILIATE_PARTNER_CONFIGS.find(p => p.id === requestedPartnerId) || AFFILIATE_PARTNER_CONFIGS[0];
+  const rawSrc = typeof req.query.src === 'string' ? req.query.src : 'Deal Radar';
+  const safeSrc = rawSrc.replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 60) || 'Deal Radar';
+
   // Record outbound click for the monetization control center
-  const estimatedCommission = Math.round((laptop.reference_price_inr || 60000) * 0.035);
-  const partner = AFFILIATE_PARTNER_CONFIGS.find(p => p.id === partnerId);
-  const partnerName = partner ? partner.name : 'Amazon India';
+  const estimatedCommission = laptop.reference_price_inr
+    ? Math.round(laptop.reference_price_inr * 0.035)
+    : 0;
 
   db.recordAffiliateClick({
     laptop_slug: laptop.slug,
     laptop_name: `${laptop.brand} ${laptop.model}`,
-    partner_id: partnerId,
-    partner_name: partnerName,
+    partner_id: partner.id,
+    partner_name: partner.name,
     estimated_commission_inr: estimatedCommission,
-    page_source: (req.query.src as string) || 'Deal Radar'
+    page_source: safeSrc
   });
 
   // Build target affiliate URL
-  let targetUrl = `https://www.amazon.in/s?k=${encodeURIComponent(`${laptop.brand} ${laptop.model}`)}&tag=laptopmatch-21`;
-  if (partner) {
-    targetUrl = partner.buildUrl(laptop);
+  const targetUrl = partner.id === 'amazon-in'
+    ? buildAmazonAffiliateUrl(laptop).url
+    : partner.buildUrl(laptop);
+
+  const check = validateRetailerRedirect(targetUrl);
+  if (!check.isValid || !check.url) {
+    return res.redirect(302, `https://www.amazon.in/?tag=${encodeURIComponent(activeAmazonTag)}`);
   }
 
-  res.redirect(302, targetUrl);
+  res.redirect(302, check.url);
 });
 
-// Outbound click logs for Monetization Control Center
-app.get('/api/affiliate/clicks', (req: Request, res: Response) => {
+// Outbound click logs for Monetization Control Center (Admin authenticated)
+app.get('/api/affiliate/clicks', authenticateUser, (req: Request, res: Response) => {
+  const user = (req as any).user;
+  if (!isAdminUser(user.email)) {
+    return res.status(403).json({
+      error: 'Admin access is required to view aggregate affiliate click logs.',
+      code: 'FORBIDDEN'
+    });
+  }
   res.json({
     success: true,
     clicks: db.getAffiliateClicks()
@@ -583,38 +699,59 @@ app.get('/api/affiliate/clicks', (req: Request, res: Response) => {
 });
 
 // Price Drop Alerts API
-app.post('/api/alerts', rateLimiter(30, 60 * 1000), (req: Request, res: Response) => {
+app.post('/api/alerts', rateLimiter(20, 60 * 1000, 'alerts-create'), (req: Request, res: Response) => {
   try {
-    const { laptop_id, laptop_slug, laptop_name, target_price_inr, current_price_inr, contact_type, contact_value } = req.body;
-    
-    if (!laptop_slug || !target_price_inr || !contact_value) {
-      return res.status(400).json({ error: 'Missing required alert fields.' });
+    const parseResult = PriceAlertSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        error: 'Invalid price alert request.',
+        details: parseResult.error.flatten().fieldErrors
+      });
+    }
+
+    const data = parseResult.data;
+    const laptop = db.getLaptopBySlug(data.laptop_slug);
+    if (!laptop) {
+      return res.status(404).json({ error: 'Laptop not found in catalog.' });
     }
 
     const alert = db.createPriceAlert({
-      laptop_id: laptop_id || '',
-      laptop_slug,
-      laptop_name: laptop_name || laptop_slug,
-      target_price_inr: Number(target_price_inr),
-      current_price_inr: Number(current_price_inr || target_price_inr),
-      contact_type: contact_type === 'email' ? 'email' : 'whatsapp',
-      contact_value: String(contact_value).trim()
+      laptop_id: laptop.id,
+      laptop_slug: laptop.slug,
+      laptop_name: `${laptop.brand} ${laptop.model}`,
+      target_price_inr: data.target_price_inr,
+      current_price_inr: laptop.reference_price_inr || data.current_price_inr || data.target_price_inr,
+      contact_type: data.contact_type,
+      contact_value: data.contact_value
     });
 
     res.status(201).json({
       success: true,
-      message: `Price drop alert activated for target price of ₹${Number(target_price_inr).toLocaleString('en-IN')}`,
-      alert
+      message: `Price drop alert saved for target price of ₹${data.target_price_inr.toLocaleString('en-IN')}.`,
+      alert: {
+        id: alert.id,
+        laptop_slug: alert.laptop_slug,
+        laptop_name: alert.laptop_name,
+        target_price_inr: alert.target_price_inr,
+        status: alert.status,
+        created_at: alert.created_at
+      }
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to create price alert.' });
   }
 });
 
-app.get('/api/alerts', (req: Request, res: Response) => {
+app.get('/api/alerts', authenticateUser, (req: Request, res: Response) => {
+  const user = (req as any).user;
+  const allAlerts = db.getAllPriceAlerts();
+  const visibleAlerts = isAdminUser(user.email)
+    ? allAlerts
+    : allAlerts.filter((a) => a.contact_type === 'email' && a.contact_value.toLowerCase() === user.email.toLowerCase());
+
   res.json({
     success: true,
-    alerts: db.getAllPriceAlerts()
+    alerts: visibleAlerts
   });
 });
 
@@ -622,33 +759,22 @@ app.get('/api/alerts', (req: Request, res: Response) => {
 // GEMINI MULTI-TURN CHAT API
 // ----------------------------------------------------
 
-app.post('/api/chat', rateLimiter(40, 60 * 1000), async (req: Request, res: Response) => {
+app.post('/api/chat', rateLimiter(30, 60 * 1000, 'chat'), async (req: Request, res: Response) => {
   try {
-    const { messages, role = 'academic', model, context } = req.body;
-
-    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+    const parseResult = ChatRequestSchema.safeParse(req.body);
+    if (!parseResult.success) {
       return res.status(400).json({
-        error: 'Invalid request: "messages" must be a non-empty array of { role, content } objects.',
-        code: 'INVALID_MESSAGES'
+        error: 'Invalid chat request.',
+        details: parseResult.error.flatten().fieldErrors,
+        code: 'INVALID_CHAT_REQUEST'
       });
     }
 
-    // Validate message structure
-    for (const msg of messages) {
-      if (!msg || typeof msg.content !== 'string' || !['user', 'assistant'].includes(msg.role)) {
-        return res.status(400).json({
-          error: 'Each message must have role "user" or "assistant" and a string content property.',
-          code: 'MALFORMED_MESSAGE'
-        });
-      }
-    }
-
-    const validRoles: ChatRole[] = ['academic', 'hardware', 'budget', 'fast'];
-    const safeRole: ChatRole = validRoles.includes(role) ? role : 'academic';
+    const { messages, role, model, context } = parseResult.data;
 
     const result = await generateChatResponse({
       messages,
-      role: safeRole,
+      role,
       model,
       context
     });
@@ -660,15 +786,15 @@ app.post('/api/chat', rateLimiter(40, 60 * 1000), async (req: Request, res: Resp
       role: result.role,
       timestamp: new Date().toISOString()
     });
-  } catch (error: any) {
-    console.error('Gemini chat error:', error);
-    const errorMessage = error?.message || 'Failed to generate AI response.';
-    const isApiKeyError = errorMessage.includes('GEMINI_API_KEY');
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('Gemini chat error:', message);
+    const isApiKeyError = message.includes('GEMINI_API_KEY');
 
     res.status(isApiKeyError ? 503 : 500).json({
-      error: isApiKeyError 
-        ? 'Gemini API key is not configured. Please ensure GEMINI_API_KEY is configured in Settings > Secrets.' 
-        : errorMessage,
+      error: isApiKeyError
+        ? 'The advisor service is currently unavailable because its API key is not configured.'
+        : 'Unable to generate a response right now. Please try again in a moment.',
       code: isApiKeyError ? 'API_KEY_MISSING' : 'GENERATION_ERROR'
     });
   }
@@ -676,14 +802,15 @@ app.post('/api/chat', rateLimiter(40, 60 * 1000), async (req: Request, res: Resp
 
 // 8. Robots.txt
 app.get('/robots.txt', (req: Request, res: Response) => {
+  const baseUrl = getSiteOrigin(req);
+  res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
   res.type('text/plain');
-  res.send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: https://laptopmatch.app/sitemap.xml`);
+  res.send(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /account\nDisallow: /monetization\n\nSitemap: ${baseUrl}/sitemap.xml`);
 });
 
 // 9. Sitemap.xml
 app.get('/sitemap.xml', (req: Request, res: Response) => {
-  res.type('application/xml');
-  const baseUrl = 'https://laptopmatch.app';
+  const baseUrl = getSiteOrigin(req);
   const laptops = db.getAllLaptops();
   const staticRoutes = [
     '',
@@ -697,11 +824,9 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
     '/terms',
     '/contact',
     '/guides',
-    '/account',
     '/advisor',
     '/will-it-run',
     '/deals',
-    '/monetization',
     '/best-laptops-for-engineering-students',
     '/best-laptops-for-coding',
     '/best-laptops-under-50000',
@@ -725,14 +850,22 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
     <priority>0.7</priority>
   </url>`).join('')}
 </urlset>`;
+  res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+  res.type('application/xml');
   res.send(xml);
+});
+
+// Unknown API routes return JSON 404 instead of SPA index.html
+app.use('/api/*', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });
 });
 
 // ----------------------------------------------------
 // VITE MIDDLEWARE & STATIC SERVING
 // ----------------------------------------------------
 async function startServer() {
-  if (process.env.NODE_ENV !== 'production') {
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -740,8 +873,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req: Request, res: Response) => {
+    app.use(express.static(distPath, { maxAge: '1h' }));
+    app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

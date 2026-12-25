@@ -20,7 +20,7 @@ import {
   ShieldCheck,
   Scale
 } from 'lucide-react';
-import { getPrimaryAffiliateOffer } from '../engine/affiliate.ts';
+import { getAmazonOffer, getBrandDirectOffer } from '../engine/affiliate.ts';
 
 interface AccountViewProps {
   onNavigate?: (view: string, param?: string) => void;
@@ -155,7 +155,7 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
 
         <div className="flex items-center gap-3">
           <button
-            onClick={() => onNavigate('quiz')}
+            onClick={() => handleNavigate('quiz')}
             className="py-2 px-4 bg-stone-900 hover:bg-stone-800 text-white text-xs font-medium rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
@@ -172,10 +172,13 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex border-b border-stone-200 gap-6 text-sm font-medium">
+      <div role="tablist" aria-label="Account sections" className="flex overflow-x-auto border-b border-stone-200 gap-6 text-sm font-medium scrollbar-none">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'laptops'}
           onClick={() => setActiveTab('laptops')}
-          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             activeTab === 'laptops'
               ? 'border-stone-900 text-stone-900'
               : 'border-transparent text-stone-500 hover:text-stone-800'
@@ -186,8 +189,11 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'results'}
           onClick={() => setActiveTab('results')}
-          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             activeTab === 'results'
               ? 'border-stone-900 text-stone-900'
               : 'border-transparent text-stone-500 hover:text-stone-800'
@@ -198,8 +204,11 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'security'}
           onClick={() => setActiveTab('security')}
-          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             activeTab === 'security'
               ? 'border-stone-900 text-stone-900'
               : 'border-transparent text-stone-500 hover:text-stone-800'
@@ -221,7 +230,7 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
                 Bookmark laptops while browsing the catalog or taking the recommendation quiz to compare them later.
               </p>
               <button
-                onClick={() => onNavigate('quiz')}
+                onClick={() => handleNavigate('quiz')}
                 className="py-2 px-5 bg-stone-900 hover:bg-stone-800 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer"
               >
                 Find Recommended Laptops
@@ -232,7 +241,8 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
               {savedLaptops.map((item) => {
                 const laptop = item.laptop;
                 const isComparing = comparisonSlugs.includes(laptop.slug);
-                const primaryOffer = getPrimaryAffiliateOffer(laptop);
+                const amazonOffer = getAmazonOffer(laptop);
+                const brandOffer = getBrandDirectOffer(laptop);
 
                 return (
                   <div
@@ -308,29 +318,43 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
                           onClick={() => removeSavedLaptop(laptop.slug)}
                           className="p-1.5 text-stone-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
                           title="Remove from saved"
+                          aria-label={`Remove ${laptop.brand} ${laptop.model} from saved laptops`}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
 
-                      {primaryOffer ? (
-                        <a
-                          href={primaryOffer.affiliate_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="py-1.5 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg font-medium flex items-center gap-1 transition-colors"
-                        >
-                          <span>{primaryOffer.partner_name || primaryOffer.retailer_name}</span>
-                          <ExternalLink className="w-3 h-3 text-amber-700" />
-                        </a>
-                      ) : (
-                        <button
-                          onClick={() => handleNavigate('detail', laptop.slug)}
-                          className="py-1.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg font-medium"
-                        >
-                          View Specs
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {amazonOffer ? (
+                          <a
+                            href={amazonOffer.affiliate_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-1.5 px-3 bg-amber-500 hover:bg-amber-600 text-stone-950 rounded-lg font-bold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <span>Buy on Amazon</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : (
+                          <button
+                            onClick={() => handleNavigate('detail', laptop.slug)}
+                            className="py-1.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg font-medium"
+                          >
+                            View Specs
+                          </button>
+                        )}
+                        {brandOffer && (
+                          <a
+                            href={brandOffer.affiliate_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-1.5 px-3 bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 rounded-lg font-medium flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <span>{brandOffer.partner_name}</span>
+                            <ExternalLink className="w-3 h-3 text-stone-500" />
+                          </a>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -379,6 +403,7 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
                       onClick={() => deleteQuizResult(result.id)}
                       className="p-1.5 text-stone-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors self-start sm:self-center cursor-pointer"
                       title="Delete saved recommendation"
+                      aria-label={`Delete saved recommendation ${result.title}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -446,8 +471,9 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
 
           <form onSubmit={handleChangePassword} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Current Password</label>
+              <label htmlFor="account-current-password" className="block text-xs font-semibold text-stone-700 mb-1">Current Password</label>
               <input
+                id="account-current-password"
                 type="password"
                 required
                 value={currentPassword}
@@ -458,8 +484,9 @@ export function AccountView({ onNavigate, onCompareToggle, comparisonSlugs = [] 
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">New Password (min. 6 characters)</label>
+              <label htmlFor="account-new-password" className="block text-xs font-semibold text-stone-700 mb-1">New Password (min. 6 characters)</label>
               <input
+                id="account-new-password"
                 type="password"
                 required
                 minLength={6}

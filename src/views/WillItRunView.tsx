@@ -160,17 +160,18 @@ export function WillItRunView() {
             
             {/* Laptop Picker */}
             <div className="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs">
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider block mb-2">
+              <label htmlFor="will-it-run-laptop" className="text-xs font-bold text-stone-400 uppercase tracking-wider block mb-2">
                 1. Select Laptop to Test
               </label>
               <select
+                id="will-it-run-laptop"
                 value={selectedLaptopSlug}
                 onChange={e => setSelectedLaptopSlug(e.target.value)}
                 className="w-full px-3 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs sm:text-sm font-bold text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer"
               >
                 {REAL_LAPTOPS_CATALOG.map(laptop => (
                   <option key={laptop.slug} value={laptop.slug}>
-                    {laptop.brand} {laptop.model} (₹{(laptop.reference_price_inr || 0).toLocaleString('en-IN')})
+                    {laptop.brand} {laptop.model} ({typeof laptop.reference_price_inr === 'number' ? `₹${laptop.reference_price_inr.toLocaleString('en-IN')}` : 'Price unavailable'})
                   </option>
                 ))}
               </select>

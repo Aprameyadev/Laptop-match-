@@ -236,10 +236,11 @@ export function evaluateLaptopForSoftware(
     }
 
     // 3. GPU & VRAM Evaluation
-    const hasDedicatedGpu = laptop.gpu.toLowerCase().includes('rtx') || 
-                           laptop.gpu.toLowerCase().includes('gtx') || 
-                           laptop.gpu.toLowerCase().includes('radeon rx') ||
-                           laptop.gpu.toLowerCase().includes('arc');
+    const gpuLower = laptop.gpu.toLowerCase();
+    const hasDedicatedGpu = gpuLower.includes('rtx') || 
+                           gpuLower.includes('gtx') || 
+                           gpuLower.includes('radeon rx') ||
+                           /\barc\b/.test(gpuLower);
     
     const isAppleSilicon = laptop.cpu_brand === 'Apple';
 

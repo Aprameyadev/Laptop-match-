@@ -9,8 +9,8 @@ export const QuizAnswersSchema = z.object({
   portabilityPreference: z.string().min(1, 'Please select portability priority'),
   batteryPreference: z.string().min(1, 'Please select battery preference'),
   priorityFactor: z.string().min(1, 'Please select what matters most'),
-  preferredBrands: z.array(z.string()).default([]),
-  requiredSoftware: z.array(z.string()).default([])
+  preferredBrands: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
+  requiredSoftware: z.array(z.string().trim().min(1).max(80)).max(20).default([])
 });
 
 export const ContactFormSchema = z.object({
@@ -76,11 +76,102 @@ export const SaveQuizResultSchema = z.object({
 });
 
 
+export const PriceAlertSchema = z.object({
+  laptop_id: z.string().trim().max(100).optional().default(''),
+  laptop_slug: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/, 'Invalid laptop slug'),
+  laptop_name: z.string().trim().min(1).max(160).optional(),
+  target_price_inr: z.coerce.number().finite().int().min(10000).max(1000000),
+  current_price_inr: z.coerce.number().finite().int().min(10000).max(1000000).optional(),
+  contact_type: z.enum(['email', 'whatsapp']).default('email'),
+  contact_value: z.string().trim().min(5).max(120)
+}).superRefine((val, ctx) => {
+  if (val.contact_type === 'email') {
+    const emailCheck = z.string().email().safeParse(val.contact_value);
+    if (!emailCheck.success) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contact_value'], message: 'Enter a valid email address.' });
+    }
+  } else {
+    const digitsOnly = val.contact_value.replace(/[\s+\-()]/g, '');
+    if (!/^\d{10,15}$/.test(digitsOnly)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contact_value'], message: 'Enter a valid WhatsApp phone number (10-15 digits).' });
+    }
+  }
+});
+
+export const ChatRequestSchema = z.object({
+  messages: z.array(z.object({
+    role: z.enum(['user', 'assistant']),
+    content: z.string().trim().min(1).max(2000)
+  })).min(1).max(30),
+  role: z.enum(['academic', 'hardware', 'budget', 'fast']).optional().default('academic'),
+  model: z.string().trim().max(80).optional(),
+  context: z.object({
+    currentLaptopSlug: z.string().trim().max(120).optional(),
+    studentDegree: z.string().trim().max(80).optional(),
+    budgetLimit: z.number().finite().positive().max(10000000).optional()
+  }).optional()
+});
+
+const MAX_ENCODED_QUIZ_LENGTH = 4096;
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(input: string): Uint8Array {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLen));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Encodes quiz answers into a compact, URL-safe base64url token for shareable result links.
+ */
+export function encodeQuizAnswers(answers: z.infer<typeof QuizAnswersSchema>): string {
+  const json = JSON.stringify(answers);
+  const bytes = new TextEncoder().encode(json);
+  return bytesToBase64Url(bytes);
+}
+
+/**
+ * Safely decodes and strictly validates an encoded quiz answer token from URL query parameters.
+ */
+export function decodeQuizAnswers(encoded: string): z.infer<typeof QuizAnswersSchema> | null {
+  if (!encoded || typeof encoded !== 'string') return null;
+  const trimmed = encoded.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_ENCODED_QUIZ_LENGTH) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(trimmed)) return null;
+
+  try {
+    const bytes = base64UrlToBytes(trimmed);
+    const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const result = QuizAnswersSchema.safeParse(parsed);
+    return result.success ? result.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Validates whether a target URL is strictly safe and permitted for retailer redirection.
  * Prevents open-redirect security vulnerabilities.
  */
-export function validateRetailerRedirect(targetUrlStr: string): { isValid: boolean; domain?: string; error?: string } {
+export function validateRetailerRedirect(
+  targetUrlStr: string
+): { isValid: boolean; domain?: string; url?: string; error?: string } {
   try {
     const parsed = new URL(targetUrlStr);
     
@@ -89,7 +180,20 @@ export function validateRetailerRedirect(targetUrlStr: string): { isValid: boole
       return { isValid: false, error: 'Only secure HTTPS protocols are permitted.' };
     }
 
+    // Block embedded userinfo and non-default ports
+    if (parsed.username || parsed.password) {
+      return { isValid: false, error: 'URLs containing embedded credentials are not permitted.' };
+    }
+    if (parsed.port && parsed.port !== '443') {
+      return { isValid: false, error: 'Non-default ports are not permitted.' };
+    }
+
     const host = parsed.hostname.toLowerCase();
+
+    // Require a concrete path on amzn.to short links
+    if ((host === 'amzn.to' || host === 'www.amzn.to') && (!parsed.pathname || parsed.pathname === '/')) {
+      return { isValid: false, error: 'Incomplete amzn.to short link.' };
+    }
     
     // Check against strict allowlist
     const isAllowed = RETAILER_ALLOWLIST.some(retailer => {
@@ -100,7 +204,7 @@ export function validateRetailerRedirect(targetUrlStr: string): { isValid: boole
       return { isValid: false, error: 'Destination domain is not in the verified retailer allowlist.' };
     }
 
-    return { isValid: true, domain: host };
+    return { isValid: true, domain: host, url: parsed.toString() };
   } catch {
     return { isValid: false, error: 'Invalid URL format.' };
   }

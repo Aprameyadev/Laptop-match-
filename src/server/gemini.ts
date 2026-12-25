@@ -107,20 +107,14 @@ export async function generateChatResponse(options: ChatRequestOptions): Promise
     throw new Error('Messages list cannot be empty.');
   }
 
-  // Model selection hierarchy:
-  // User Prompt: Use gemini-3.1-pro-preview for particularly complex tasks, gemini-3.5-flash for general tasks, and gemini-3.1-flash-lite for tasks that should happen fast.
-  // Default: gemini-3.8-flash (from prompt "Model: models/gemini-3.8-flash")
-  let selectedModel = 'gemini-3.8-flash';
+  // Default to fast low-latency gemini-3.1-flash-lite so serverless responses finish in ~3s
+  let selectedModel = 'gemini-3.1-flash-lite';
   if (requestedModel) {
     // Strip "models/" prefix if passed
     const cleanModel = requestedModel.replace(/^models\//, '');
-    if (['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.1-pro-preview'].includes(cleanModel)) {
+    if (['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-3.1-pro-preview'].includes(cleanModel)) {
       selectedModel = cleanModel;
     }
-  } else if (role === 'fast') {
-    selectedModel = 'gemini-3.1-flash-lite';
-  } else if (role === 'hardware') {
-    selectedModel = 'gemini-3.8-flash';
   }
 
   const roleConfig = ROLE_DIRECTIVES[role] || ROLE_DIRECTIVES.academic;
@@ -134,11 +128,22 @@ export async function generateChatResponse(options: ChatRequestOptions): Promise
       contextualAddendum += `\n\n[Active Page Context]: The student is currently viewing the detail page for **${currentLaptop.brand} ${currentLaptop.model}** (Price: ${priceText}, CPU: ${currentLaptop.cpu}, GPU: ${currentLaptop.gpu}, RAM: ${currentLaptop.ram}GB, Storage: ${currentLaptop.storage}GB, Weight: ${currentLaptop.weight}kg). If their query refers to 'this laptop', prioritize this model.`;
     }
   }
-  if (context?.studentDegree) {
-    contextualAddendum += `\n\n[Student Degree]: ${context.studentDegree}`;
+  if (context?.studentDegree && typeof context.studentDegree === 'string') {
+    const safeDegree = context.studentDegree
+      .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
+      .trim()
+      .slice(0, 80);
+    if (safeDegree) {
+      contextualAddendum += `\n\n[Student Degree]: ${safeDegree}`;
+    }
   }
-  if (context?.budgetLimit) {
-    contextualAddendum += `\n\n[Budget Limit]: ₹${context.budgetLimit.toLocaleString('en-IN')}`;
+  if (
+    typeof context?.budgetLimit === 'number' &&
+    Number.isFinite(context.budgetLimit) &&
+    context.budgetLimit > 0 &&
+    context.budgetLimit <= 10000000
+  ) {
+    contextualAddendum += `\n\n[Budget Limit]: ₹${Math.round(context.budgetLimit).toLocaleString('en-IN')}`;
   }
 
   const systemInstruction = `${roleConfig.prompt}${catalogContext}${contextualAddendum}
@@ -146,7 +151,8 @@ export async function generateChatResponse(options: ChatRequestOptions): Promise
 Formatting Guidelines:
 - Use Markdown formatting cleanly (bold key specs, bullet points for trade-offs).
 - When mentioning a laptop that exists in the LaptopMatch catalog, link to it using markdown: [Brand Model](/laptops/laptop-slug).
-- Keep responses informative, structured, empathetic to students, and free of marketing hype.`;
+- Keep responses crisp, structured, and under ~300 words unless the student asks for deep detail.
+- Stay empathetic to students and free of marketing hype.`;
 
   // Format messages into Gemini API contents structure
   // Gemini expects alternating user / model turns, starting with user.
@@ -181,11 +187,11 @@ Formatting Guidelines:
 
   const ai = getGenAI();
 
-  // Primary model and fallback candidates in order
+  // Primary model and fallback candidates in order (prefer fast reliable model first)
   const fallbackCandidates = [
     selectedModel,
-    'gemini-3.5-flash',
     'gemini-3.1-flash-lite',
+    'gemini-3.5-flash',
     'gemini-3.8-flash'
   ].filter((m, idx, arr) => arr.indexOf(m) === idx);
 
@@ -199,6 +205,7 @@ Formatting Guidelines:
           systemInstruction,
           temperature: role === 'fast' ? 0.3 : 0.7,
           topP: 0.95,
+          ...(modelToTry === 'gemini-3.1-flash-lite' ? { maxOutputTokens: 1500 } : {}),
         },
       });
 

@@ -23,6 +23,7 @@ export function CompareView() {
   const { searchParams, navigate } = useRouter();
   const [selectedLaptops, setSelectedLaptops] = useState<Laptop[]>([]);
   const [addModalOpen, setAddModalOpen] = useState<boolean>(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const allCatalog = db.getAllLaptops();
 
@@ -47,23 +48,39 @@ export function CompareView() {
   });
 
   useEffect(() => {
-    const slugQuery = searchParams.get('slugs');
-    if (slugQuery) {
-      const slugs: string[] = Array.from(new Set(slugQuery.split(',').map(s => s.trim().toLowerCase())));
+    if (searchParams.has('slugs')) {
+      const slugQuery = searchParams.get('slugs') || '';
+      const slugs: string[] = Array.from(
+        new Set(slugQuery.split(',').map(s => s.trim().toLowerCase()).filter(Boolean))
+      );
       const loaded = slugs
         .map((s: string) => db.getLaptopBySlug(s))
         .filter((l): l is Laptop => !!l)
         .slice(0, 3);
       setSelectedLaptops(loaded);
     } else {
-      // Default to first 2 laptops for immediate visual satisfaction
+      // Default to first 2 laptops when user opens /compare directly
       setSelectedLaptops(allCatalog.slice(0, 2));
     }
   }, [searchParams]);
 
+  useEffect(() => {
+    if (!addModalOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAddModalOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [addModalOpen]);
+
+  const showNotice = (message: string) => {
+    setNotice(message);
+    setTimeout(() => setNotice(null), 3500);
+  };
+
   const updateUrl = (laptops: Laptop[]) => {
     const slugs = laptops.map(l => l.slug).join(',');
-    navigate(`/compare?slugs=${slugs}`);
+    navigate(`/compare?slugs=${encodeURIComponent(slugs)}`);
   };
 
   const removeLaptop = (id: string) => {
@@ -74,11 +91,11 @@ export function CompareView() {
 
   const addLaptop = (laptop: Laptop) => {
     if (selectedLaptops.length >= 3) {
-      alert('You can compare a maximum of 3 laptops at a time.');
+      showNotice('You can compare a maximum of 3 laptops at a time.');
       return;
     }
     if (selectedLaptops.some(l => l.id === laptop.id)) {
-      alert('This laptop is already added to comparison.');
+      showNotice('This laptop is already added to comparison.');
       return;
     }
     const updated = [...selectedLaptops, laptop];
@@ -133,6 +150,13 @@ export function CompareView() {
           </div>
         </div>
 
+        {notice && (
+          <div role="status" className="mb-4 px-4 py-2.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-xs font-medium flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
+
         {selectedLaptops.length === 0 ? (
           <div className="bg-white rounded-2xl border border-stone-200 p-12 text-center">
             <Scale className="w-10 h-10 text-stone-400 mx-auto mb-3" />
@@ -157,7 +181,7 @@ export function CompareView() {
                 {/* Laptops Header Row */}
                 <thead>
                   <tr className="border-b border-stone-200 bg-stone-100/75">
-                    <th className="p-4 sm:p-5 w-48 text-xs font-bold uppercase tracking-wider text-stone-400">
+                    <th className="sticky left-0 z-20 bg-stone-100 p-4 sm:p-5 w-44 sm:w-48 text-xs font-bold uppercase tracking-wider text-stone-500 border-r border-stone-200/70">
                       Specification
                     </th>
                     {selectedLaptops.map(lap => (
@@ -179,6 +203,7 @@ export function CompareView() {
                             onClick={() => removeLaptop(lap.id)}
                             className="text-stone-400 hover:text-stone-700 p-1 cursor-pointer"
                             title="Remove from comparison"
+                            aria-label={`Remove ${lap.brand} ${lap.model} from comparison`}
                           >
                             <X className="w-4 h-4" />
                           </button>
@@ -205,8 +230,8 @@ export function CompareView() {
                 <tbody className="divide-y divide-stone-100 text-xs">
                   
                   {/* Price Row */}
-                  <tr className={isDifferent(l => l.reference_price_inr || 0) ? 'bg-amber-50/20' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Price (Verified Status)</td>
+                  <tr className={isDifferent(l => l.reference_price_inr ?? 'unavailable') ? 'bg-amber-50/20' : ''}>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Price (Verified Status)</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-semibold">{lap.display_price_text || 'Price unavailable'}</div>
@@ -218,7 +243,7 @@ export function CompareView() {
 
                   {/* CPU */}
                   <tr className={isDifferent(l => l.cpu) ? 'bg-stone-50/60' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Processor (CPU)</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Processor (CPU)</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-bold">{lap.cpu}</div>
@@ -230,7 +255,7 @@ export function CompareView() {
 
                   {/* GPU */}
                   <tr className={isDifferent(l => l.gpu) ? 'bg-stone-50/60' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Graphics (GPU)</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Graphics (GPU)</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-semibold">{lap.gpu}</div>
@@ -242,7 +267,7 @@ export function CompareView() {
 
                   {/* RAM */}
                   <tr className={isDifferent(l => l.ram) ? 'bg-stone-50/60' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Memory (RAM)</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Memory (RAM)</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-bold">{lap.ram}GB {lap.ram_type}</div>
@@ -256,7 +281,7 @@ export function CompareView() {
 
                   {/* Storage */}
                   <tr className={isDifferent(l => l.storage) ? 'bg-stone-50/60' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Storage</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Storage</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800 font-semibold">
                         {lap.storage}GB {lap.storage_type}
@@ -267,7 +292,7 @@ export function CompareView() {
 
                   {/* Display */}
                   <tr className={isDifferent(l => l.panel_type) ? 'bg-stone-50/60' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Display</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Display</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-semibold">{lap.display_size}" {lap.resolution}</div>
@@ -279,7 +304,7 @@ export function CompareView() {
 
                   {/* Battery */}
                   <tr className={isDifferent(l => l.battery_score) ? 'bg-stone-50/60' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Battery Runtime</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Battery Runtime</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-semibold">{lap.battery}</div>
@@ -291,7 +316,7 @@ export function CompareView() {
 
                   {/* Weight */}
                   <tr className={isDifferent(l => l.weight) ? 'bg-stone-50/60' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Weight</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Weight</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-bold">{lap.weight} kg</div>
@@ -305,7 +330,7 @@ export function CompareView() {
 
                   {/* Operating System */}
                   <tr className={isDifferent(l => l.operating_system) ? 'bg-stone-50/60' : ''}>
-                    <td className="p-4 font-semibold text-stone-500">Operating System</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Operating System</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 font-bold text-stone-900">
                         {lap.operating_system}
@@ -316,7 +341,7 @@ export function CompareView() {
 
                   {/* Student Suitability Score */}
                   <tr>
-                    <td className="p-4 font-semibold text-stone-500">Student Suitability</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Student Suitability</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-extrabold text-sm">{Math.round((lap.portability_score + lap.battery_score) / 2)}/100</div>
@@ -328,7 +353,7 @@ export function CompareView() {
 
                   {/* Coding Suitability */}
                   <tr>
-                    <td className="p-4 font-semibold text-stone-500">Coding Suitability</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Coding Suitability</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-extrabold text-sm">{lap.coding_score}/100</div>
@@ -340,7 +365,7 @@ export function CompareView() {
 
                   {/* Gaming Suitability */}
                   <tr>
-                    <td className="p-4 font-semibold text-stone-500">Gaming Suitability</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Gaming Suitability</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-extrabold text-sm">{lap.gaming_score}/100</div>
@@ -352,7 +377,7 @@ export function CompareView() {
 
                   {/* Value Score */}
                   <tr>
-                    <td className="p-4 font-semibold text-stone-500">Hardware Value Score</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Hardware Value Score</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4 text-stone-800">
                         <div className="font-extrabold text-sm text-emerald-800">{lap.value_score}/100</div>
@@ -363,7 +388,7 @@ export function CompareView() {
 
                   {/* View Details Link */}
                   <tr>
-                    <td className="p-4 font-semibold text-stone-500">Action</td>
+                    <td className="sticky left-0 z-10 bg-white border-r border-stone-100 p-4 font-semibold text-stone-500">Action</td>
                     {selectedLaptops.map(lap => (
                       <td key={lap.id} className="p-4">
                         <Link
@@ -386,13 +411,22 @@ export function CompareView() {
 
         {/* Modal for adding laptops */}
         {addModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="compare-add-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setAddModalOpen(false);
+            }}
+          >
             <div className="bg-white rounded-2xl border border-stone-200 p-6 max-w-lg w-full shadow-2xl max-h-[85vh] flex flex-col">
               <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-                <h3 className="font-bold text-stone-900 text-base">Select a laptop to compare</h3>
+                <h3 id="compare-add-modal-title" className="font-bold text-stone-900 text-base">Select a laptop to compare</h3>
                 <button
                   type="button"
                   onClick={() => setAddModalOpen(false)}
+                  aria-label="Close add laptop modal"
                   className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
                 >
                   <X className="w-5 h-5" />

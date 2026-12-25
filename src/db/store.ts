@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { 
   Laptop, 
   LaptopPrice, 
@@ -18,9 +19,16 @@ import {
 } from '../types.ts';
 import { REAL_LAPTOPS_CATALOG, RETAILER_ALLOWLIST, MOCK_PRICES } from '../data/laptops.ts';
 
+const MAX_RECOMMENDATION_SESSIONS = 1000;
+const MAX_COMPARISON_SESSIONS = 1000;
+const MAX_PRICE_ALERTS = 1000;
+const MAX_RESET_TOKENS = 500;
+const MAX_SESSIONS = 2000;
+
 // Normalized In-Memory DB Store
 class LaptopMatchDatabase {
   private laptops: Map<string, Laptop> = new Map();
+  private laptopsBySlug: Map<string, Laptop> = new Map();
   private laptopPrices: Map<string, LaptopPrice[]> = new Map();
   private laptopSources: Map<string, LaptopSource[]> = new Map();
   private retailers: Map<string, Retailer> = new Map();
@@ -49,6 +57,7 @@ class LaptopMatchDatabase {
     // Seed laptops, sources, and prices
     for (const lap of REAL_LAPTOPS_CATALOG) {
       this.laptops.set(lap.id, lap);
+      this.laptopsBySlug.set(lap.slug.toLowerCase().trim(), lap);
 
       // Sources
       const src: LaptopSource = {
@@ -125,7 +134,7 @@ class LaptopMatchDatabase {
         },
         {
           laptop_slug: 'lenovo-thinkpad-e14-gen-5-amd',
-          laptop_name: 'Lenovo ThinkPad E14 Gen 5 (AMD Ryzen 7)',
+          laptop_name: 'Lenovo ThinkPad E14 Gen 5 (AMD Ryzen 5)',
           laptop_brand: 'Lenovo',
           match_percentage: 91,
           category: 'Best Value',
@@ -146,7 +155,7 @@ class LaptopMatchDatabase {
     password_hash: string;
     password_salt: string;
   }): UserProfile {
-    const id = userData.id || `usr-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    const id = userData.id || `usr-${crypto.randomUUID()}`;
     const now = new Date().toISOString();
     const newUser: UserRecord = {
       id,
@@ -195,8 +204,39 @@ class LaptopMatchDatabase {
     return true;
   }
 
+  private pruneMapCap<K, V>(map: Map<K, V>, maxSize: number) {
+    while (map.size > maxSize) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+  }
+
+  private pruneExpiredSessions() {
+    const now = Date.now();
+    for (const [token, session] of this.sessions.entries()) {
+      if (new Date(session.expires_at).getTime() < now) {
+        this.sessions.delete(token);
+      }
+    }
+    this.pruneMapCap(this.sessions, MAX_SESSIONS);
+  }
+
+  private pruneExpiredResetTokens() {
+    const now = Date.now();
+    for (const [token, record] of this.resetTokens.entries()) {
+      if (record.used || new Date(record.expires_at).getTime() < now) {
+        this.resetTokens.delete(token);
+      }
+    }
+    this.pruneMapCap(this.resetTokens, MAX_RESET_TOKENS);
+  }
+
   // Sessions
   public createSession(userId: string, token: string): UserSession {
+    if (this.sessions.size >= MAX_SESSIONS) {
+      this.pruneExpiredSessions();
+    }
     const session: UserSession = {
       token,
       user_id: userId,
@@ -221,10 +261,25 @@ class LaptopMatchDatabase {
     return this.sessions.delete(token);
   }
 
+  public deleteUserSessions(userId: string, exceptToken?: string): number {
+    let removed = 0;
+    for (const [token, session] of this.sessions.entries()) {
+      if (session.user_id === userId && token !== exceptToken) {
+        this.sessions.delete(token);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   // Password Reset Tokens
   public createPasswordResetToken(email: string, token: string): PasswordResetRecord | null {
     const user = this.getUserByEmail(email);
     if (!user) return null;
+
+    if (this.resetTokens.size >= MAX_RESET_TOKENS) {
+      this.pruneExpiredResetTokens();
+    }
 
     const record: PasswordResetRecord = {
       token,
@@ -242,6 +297,7 @@ class LaptopMatchDatabase {
     const record = this.resetTokens.get(token);
     if (!record) return undefined;
     if (record.used || new Date(record.expires_at).getTime() < Date.now()) {
+      this.resetTokens.delete(token);
       return undefined;
     }
     return record;
@@ -322,7 +378,7 @@ class LaptopMatchDatabase {
     answers: QuizAnswers,
     topRecommendations: SavedRecommendationSummary[]
   ): SavedQuizResult {
-    const id = `res-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    const id = `res-${crypto.randomUUID()}`;
     const record: SavedQuizResult = {
       id,
       user_id: userId,
@@ -348,13 +404,7 @@ class LaptopMatchDatabase {
   }
 
   public getLaptopBySlug(slug: string): Laptop | undefined {
-    const clean = slug.toLowerCase().trim();
-    for (const lap of this.laptops.values()) {
-      if (lap.slug.toLowerCase() === clean) {
-        return lap;
-      }
-    }
-    return undefined;
+    return this.laptopsBySlug.get(slug.toLowerCase().trim());
   }
 
   public getLaptopById(id: string): Laptop | undefined {
@@ -395,22 +445,24 @@ class LaptopMatchDatabase {
   // Session Logging
   public saveRecommendationSession(answers: QuizAnswers, topSlugs: string[]): RecommendationSession {
     const session: RecommendationSession = {
-      id: `session-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      id: `session-${crypto.randomUUID()}`,
       created_at: new Date().toISOString(),
       answers,
       top_laptop_slugs: topSlugs
     };
     this.recommendationSessions.set(session.id, session);
+    this.pruneMapCap(this.recommendationSessions, MAX_RECOMMENDATION_SESSIONS);
     return session;
   }
 
   public saveComparisonSession(slugs: string[]): ComparisonSession {
     const session: ComparisonSession = {
-      id: `compare-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      id: `compare-${crypto.randomUUID()}`,
       created_at: new Date().toISOString(),
       laptop_slugs: slugs
     };
     this.comparisonSessions.set(session.id, session);
+    this.pruneMapCap(this.comparisonSessions, MAX_COMPARISON_SESSIONS);
     return session;
   }
 
@@ -418,11 +470,12 @@ class LaptopMatchDatabase {
   public createPriceAlert(alert: Omit<PriceAlert, 'id' | 'created_at' | 'status'>): PriceAlert {
     const newAlert: PriceAlert = {
       ...alert,
-      id: `alert-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: `alert-${crypto.randomUUID()}`,
       created_at: new Date().toISOString(),
       status: 'active'
     };
     this.priceAlerts.set(newAlert.id, newAlert);
+    this.pruneMapCap(this.priceAlerts, MAX_PRICE_ALERTS);
     return newAlert;
   }
 
@@ -436,7 +489,7 @@ class LaptopMatchDatabase {
   public recordAffiliateClick(event: Omit<AffiliateClickEvent, 'id' | 'timestamp'>): AffiliateClickEvent {
     const click: AffiliateClickEvent = {
       ...event,
-      id: `clk-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: `clk-${crypto.randomUUID()}`,
       timestamp: new Date().toISOString()
     };
     this.affiliateClicks.unshift(click);

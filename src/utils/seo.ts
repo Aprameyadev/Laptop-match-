@@ -29,11 +29,9 @@ export function getSiteOrigin(): string {
   if (typeof window !== 'undefined' && window.location && window.location.origin) {
     return window.location.origin;
   }
-  return 'https://laptopmatch.app';
+  return 'https://laptop-match-eight.vercel.app';
 }
 
-const DEFAULT_ORIGIN = getSiteOrigin();
-const DEFAULT_IMAGE = `${DEFAULT_ORIGIN}/favicon.svg`;
 const SITE_NAME = 'LaptopMatch';
 
 /**
@@ -106,10 +104,11 @@ function setJsonLd(id: string, data: Record<string, any> | Record<string, any>[]
 export function applyPageMetadata(config: MetaConfig): () => void {
   if (typeof document === 'undefined') return () => {};
 
-  const previousTitle = document.title;
+  const origin = getSiteOrigin();
+  const defaultImage = `${origin}/favicon.svg`;
   const canonicalUrl = config.canonicalPath 
-    ? `${DEFAULT_ORIGIN}${config.canonicalPath.startsWith('/') ? config.canonicalPath : `/${config.canonicalPath}`}`
-    : `${DEFAULT_ORIGIN}${typeof window !== 'undefined' ? window.location.pathname : ''}`;
+    ? `${origin}${config.canonicalPath.startsWith('/') ? config.canonicalPath : `/${config.canonicalPath}`}`
+    : `${origin}${typeof window !== 'undefined' ? window.location.pathname : ''}`;
 
   // 1. Update Title
   document.title = config.title;
@@ -126,13 +125,13 @@ export function applyPageMetadata(config: MetaConfig): () => void {
   setMetaTag('property', 'og:type', config.ogType || 'website');
   setMetaTag('property', 'og:url', canonicalUrl);
   setMetaTag('property', 'og:site_name', SITE_NAME);
-  setMetaTag('property', 'og:image', config.imageUrl || DEFAULT_IMAGE);
+  setMetaTag('property', 'og:image', config.imageUrl || defaultImage);
 
   // 4. Twitter tags
   setMetaTag('name', 'twitter:card', 'summary_large_image');
   setMetaTag('name', 'twitter:title', config.title);
   setMetaTag('name', 'twitter:description', config.description);
-  setMetaTag('name', 'twitter:image', config.imageUrl || DEFAULT_IMAGE);
+  setMetaTag('name', 'twitter:image', config.imageUrl || defaultImage);
   if (config.imageAlt) {
     setMetaTag('name', 'twitter:image:alt', config.imageAlt);
   }
@@ -140,14 +139,12 @@ export function applyPageMetadata(config: MetaConfig): () => void {
   // 5. Canonical link
   setCanonicalUrl(canonicalUrl);
 
-  // 6. JSON-LD structured data
-  if (config.jsonLd) {
-    setJsonLd('page-seo', config.jsonLd);
-  }
+  // 6. JSON-LD structured data (clear stale data when current route omits jsonLd)
+  setJsonLd('page-seo', config.jsonLd);
 
-  // Return cleanup function to revert if unmounted
+  // Return cleanup function to remove stale JSON-LD when leaving route
   return () => {
-    // We leave document.title or let the next route supersede it
+    setJsonLd('page-seo', undefined);
   };
 }
 
@@ -155,6 +152,13 @@ export function applyPageMetadata(config: MetaConfig): () => void {
  * React hook to automatically inject dynamic meta tags on mount or dependency changes.
  */
 export function usePageMetadata(config: MetaConfig | null | undefined): void {
+  let serializedJsonLd = '';
+  try {
+    serializedJsonLd = config?.jsonLd ? JSON.stringify(config.jsonLd) : '';
+  } catch {
+    serializedJsonLd = '';
+  }
+
   useEffect(() => {
     if (!config) return;
     const cleanup = applyPageMetadata(config);
@@ -165,7 +169,7 @@ export function usePageMetadata(config: MetaConfig | null | undefined): void {
     config?.canonicalPath,
     config?.ogType,
     config?.imageUrl,
-    JSON.stringify(config?.jsonLd)
+    serializedJsonLd
   ]);
 }
 
@@ -205,39 +209,48 @@ export function buildLaptopMetadata(laptop: Laptop | {
   // High-CTR, search-optimized meta description (135 - 155 chars)
   const description = `Is ${laptop.brand} ${laptop.model} worth ${priceFormatted} for college? Read verified benchmarks for engineering, coding, battery (${laptop.battery || 'tested'}), and real student tradeoffs.`;
 
-  // Schema.org Product and Review Structured Data
-  const jsonLd = {
+  const origin = getSiteOrigin();
+  const hasPrice = typeof laptop.reference_price_inr === 'number' && Number.isFinite(laptop.reference_price_inr) && laptop.reference_price_inr > 0;
+
+  // Schema.org Product Structured Data (omits fabricated ratings and fallback prices)
+  const jsonLd: Record<string, any> = {
     "@context": "https://schema.org/",
     "@type": "Product",
     "name": `${laptop.brand} ${laptop.model}`,
-    "image": `${DEFAULT_ORIGIN}/favicon.svg`,
+    "image": `${origin}/favicon.svg`,
     "description": `${laptop.brand} ${laptop.model} with ${processorName}, ${laptop.ram}GB RAM, ${laptop.storage}GB SSD, running ${laptop.operating_system}. Evaluated for engineering, programming, and university coursework.`,
     "brand": {
       "@type": "Brand",
       "name": laptop.brand
     },
-    "category": "Electronics > Computers > Laptops",
-    "offers": {
+    "category": "Electronics > Computers > Laptops"
+  };
+
+  if (hasPrice) {
+    jsonLd.offers = {
       "@type": "Offer",
       "priceCurrency": "INR",
-      "price": laptop.reference_price_inr ? String(laptop.reference_price_inr) : "50000",
+      "price": String(laptop.reference_price_inr),
       "priceValidUntil": "2026-12-31",
       "itemCondition": "https://schema.org/NewCondition",
       "availability": "https://schema.org/InStock",
-      "url": `${DEFAULT_ORIGIN}/laptops/${laptop.slug}`
-    },
-    "aggregateRating": {
-      "@type": "AggregateRating",
-      "ratingValue": ((laptop.value_score || 85) / 20).toFixed(1), // Scale to 5
-      "bestRating": "5",
-      "worstRating": "1",
-      "ratingCount": "48"
-    },
-    "review": {
+      "url": `${origin}/laptops/${laptop.slug}`
+    };
+  }
+
+  if (typeof laptop.value_score === 'number') {
+    const scoreParts: string[] = [];
+    if (typeof laptop.engineering_score === 'number') {
+      scoreParts.push(`${laptop.engineering_score}/100 in academic engineering evaluations`);
+    }
+    if (typeof laptop.coding_score === 'number') {
+      scoreParts.push(`${laptop.coding_score}/100 in programming evaluations`);
+    }
+    jsonLd.review = {
       "@type": "Review",
       "reviewRating": {
         "@type": "Rating",
-        "ratingValue": ((laptop.value_score || 85) / 20).toFixed(1),
+        "ratingValue": (laptop.value_score / 20).toFixed(1),
         "bestRating": "5"
       },
       "author": {
@@ -245,9 +258,11 @@ export function buildLaptopMetadata(laptop: Laptop | {
         "name": "LaptopMatch Engineering & Academic Testing Lab"
       },
       "datePublished": laptop.verified_at || "2026-08-15",
-      "reviewBody": `${laptop.brand} ${laptop.model} scored ${laptop.engineering_score || 80}/100 in academic engineering benchmarks and ${laptop.coding_score || 85}/100 in programming tests.`
-    }
-  };
+      "reviewBody": scoreParts.length > 0
+        ? `${laptop.brand} ${laptop.model} scored ${scoreParts.join(' and ')}.`
+        : `${laptop.brand} ${laptop.model} evaluated for university student coursework.`
+    };
+  }
 
   const keywords = [
     `${laptop.brand} ${laptop.model}`,
@@ -283,12 +298,13 @@ export function buildGuideMetadata(guide: {
   const title = `${guide.title} | Student Laptop Buying Guide (2026) | LaptopMatch`;
   const description = guide.metaDescription;
 
+  const origin = getSiteOrigin();
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": guide.title,
     "description": guide.metaDescription,
-    "image": `${DEFAULT_ORIGIN}/favicon.svg`,
+    "image": `${origin}/favicon.svg`,
     "author": {
       "@type": "Organization",
       "name": "LaptopMatch Academic Research Team"
@@ -298,13 +314,13 @@ export function buildGuideMetadata(guide: {
       "name": "LaptopMatch",
       "logo": {
         "@type": "ImageObject",
-        "url": `${DEFAULT_ORIGIN}/favicon.svg`
+        "url": `${origin}/favicon.svg`
       }
     },
     "datePublished": "2026-08-01",
     "dateModified": "2026-09-17",
     "inLanguage": "en-US",
-    "mainEntityOfPage": `${DEFAULT_ORIGIN}/${guide.slug}`,
+    "mainEntityOfPage": `${origin}/${guide.slug}`,
     "about": {
       "@type": "Thing",
       "name": "College Student Laptops & Hardware Benchmarks"

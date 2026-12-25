@@ -8,6 +8,7 @@ export const RETAILER_ALLOWLIST: Retailer[] = [
   { id: 'ret-hp', name: 'HP Official Store', domain: 'hp.com', is_allowed: true, region: 'Global', official_partner: false },
   { id: 'ret-acer', name: 'Acer Official Store', domain: 'acer.com', is_allowed: true, region: 'Global', official_partner: false },
   { id: 'ret-amazon-in', name: 'Amazon India', domain: 'amazon.in', is_allowed: true, region: 'IN', official_partner: false },
+  { id: 'ret-amzn-to', name: 'Amazon Short Link', domain: 'amzn.to', is_allowed: true, region: 'Global', official_partner: false },
   { id: 'ret-flipkart', name: 'Flipkart', domain: 'flipkart.com', is_allowed: true, region: 'IN', official_partner: false },
 ];
 

@@ -22,29 +22,45 @@ export function calculateLaptopScore(
 
   // 1. Budget Fit (Max 15 pts)
   let budgetFit = 0;
-  const refPrice = laptop.reference_price_inr || 70000;
-  if (refPrice <= answers.budget) {
-    // Under budget: reward savings up to a reasonable point
-    const savingsRatio = (answers.budget - refPrice) / answers.budget;
-    if (savingsRatio <= 0.25) {
-      budgetFit = 15; // sweet spot: gets top specs right at budget
-      reasons.push(`Sits right within your target budget of ₹${answers.budget.toLocaleString('en-IN')}.`);
-    } else {
-      budgetFit = 13 + (savingsRatio * 2); // gives great value under budget
-      reasons.push(`Saves you money under your ₹${answers.budget.toLocaleString('en-IN')} ceiling.`);
-    }
+  let severeBudgetPenalty = 0;
+  const hasRefPrice =
+    typeof laptop.reference_price_inr === 'number' &&
+    Number.isFinite(laptop.reference_price_inr) &&
+    laptop.reference_price_inr > 0;
+
+  if (!hasRefPrice) {
+    budgetFit = 7; // Neutral when price is unavailable rather than assuming ₹70,000
+    warnings.push('Reference price unavailable — verify live price at retailer before buying.');
   } else {
-    // Over budget penalty
-    const overRatio = (refPrice - answers.budget) / answers.budget;
-    if (overRatio <= 0.10) {
-      budgetFit = 9; // slightly over (10%)
-      warnings.push(`Slightly exceeds your budget ceiling by approx. ₹${(refPrice - answers.budget).toLocaleString('en-IN')}.`);
-    } else if (overRatio <= 0.25) {
-      budgetFit = 4;
-      warnings.push(`Exceeds your budget by ~${Math.round(overRatio * 100)}%. Consider sales or university student discount.`);
+    const refPrice = laptop.reference_price_inr as number;
+    if (refPrice <= answers.budget) {
+      // Under budget: reward savings up to a reasonable point
+      const savingsRatio = (answers.budget - refPrice) / answers.budget;
+      if (savingsRatio <= 0.25) {
+        budgetFit = 15; // sweet spot: gets top specs right at budget
+        reasons.push(`Sits right within your target budget of ₹${answers.budget.toLocaleString('en-IN')}.`);
+      } else {
+        budgetFit = 13 + (savingsRatio * 2); // gives great value under budget
+        reasons.push(`Saves you money under your ₹${answers.budget.toLocaleString('en-IN')} ceiling.`);
+      }
     } else {
-      budgetFit = 1;
-      warnings.push(`Significantly higher than your indicated budget.`);
+      // Over budget penalty
+      const overRatio = (refPrice - answers.budget) / answers.budget;
+      if (overRatio <= 0.10) {
+        budgetFit = 9; // slightly over (10%)
+        warnings.push(`Slightly exceeds your budget ceiling by approx. ₹${(refPrice - answers.budget).toLocaleString('en-IN')}.`);
+      } else if (overRatio <= 0.25) {
+        budgetFit = 4;
+        warnings.push(`Exceeds your budget by ~${Math.round(overRatio * 100)}%. Consider sales or university student discount.`);
+      } else if (overRatio <= 0.45) {
+        budgetFit = 1;
+        severeBudgetPenalty = 6;
+        warnings.push(`Significantly exceeds your budget by ~${Math.round(overRatio * 100)}%.`);
+      } else {
+        budgetFit = 0;
+        severeBudgetPenalty = overRatio > 0.75 ? 18 : 12;
+        warnings.push(`Significantly higher than your indicated budget (~${Math.round(overRatio * 100)}% over).`);
+      }
     }
   }
 
@@ -233,7 +249,25 @@ export function calculateLaptopScore(
     }
   }
 
-  // Sum total score (Max: 15+12+12+12+8+8+6+4+5+6+6+5+4+5+5 = 112, normalized to 100)
+  // Additional trade-off alignment for portability/battery priority profiles
+  const wantsMobility =
+    portPref.includes('Ultra-portable') ||
+    batPref.includes('All-day unplugged') ||
+    (answers.priorityFactor || '').toLowerCase().includes('battery') ||
+    (answers.priorityFactor || '').toLowerCase().includes('portability');
+
+  let mobilityPenalty = 0;
+  if (portPref.includes('Ultra-portable') && laptop.weight >= 1.9) {
+    mobilityPenalty += 6;
+  }
+  if (batPref.includes('All-day unplugged') && laptop.battery_score < 60) {
+    mobilityPenalty += 6;
+  }
+  if (wantsMobility && gamingPref !== 'Heavy AAA titles' && laptop.weight <= 1.35 && laptop.battery_score >= 85) {
+    mobilityPenalty -= 4; // bonus for true all-day ultrabooks
+  }
+
+  // Sum total score (Max: 15+12+12+12+8+8+6+4+5+6+6+5+4+5+5 = 113, normalized to 100)
   const rawTotal = (
     budgetFit +
     courseFit +
@@ -249,10 +283,12 @@ export function calculateLaptopScore(
     displayQuality +
     futureProofing +
     valueRatio +
-    brandPreference
+    brandPreference -
+    severeBudgetPenalty -
+    mobilityPenalty
   );
 
-  const normalizedScore = Math.min(100, Math.max(15, Math.round((rawTotal / 112) * 100)));
+  const normalizedScore = Math.min(100, Math.max(15, Math.round((rawTotal / 113) * 100)));
 
   const breakdown: ScoreBreakdown = {
     budgetFit,
@@ -313,11 +349,13 @@ export function getRecommendations(
     };
   });
 
+  const compareSlug = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
   // Sort deterministically:
   // 1. matchPercentage descending
   // 2. value_score descending
   // 3. future_proof_score descending
-  // 4. slug alphabetically
+  // 4. slug in deterministic code-unit order
   evaluated.sort((a, b) => {
     if (b.matchPercentage !== a.matchPercentage) {
       return b.matchPercentage - a.matchPercentage;
@@ -328,7 +366,7 @@ export function getRecommendations(
     if (b.laptop.future_proof_score !== a.laptop.future_proof_score) {
       return b.laptop.future_proof_score - a.laptop.future_proof_score;
     }
-    return a.laptop.slug.localeCompare(b.laptop.slug);
+    return compareSlug(a.laptop.slug, b.laptop.slug);
   });
 
   if (evaluated.length === 0) return [];
@@ -353,7 +391,7 @@ export function getRecommendations(
     const valA = (a.laptop.value_score * 0.6) + (a.matchPercentage * 0.4);
     const valB = (b.laptop.value_score * 0.6) + (b.matchPercentage * 0.4);
     if (valB !== valA) return valB - valA;
-    return a.laptop.slug.localeCompare(b.laptop.slug);
+    return compareSlug(a.laptop.slug, b.laptop.slug);
   })[0];
 
   if (bestValueCandidate) {
@@ -363,13 +401,23 @@ export function getRecommendations(
     });
   }
 
-  // Find candidate for Best Performance (highest raw compute/gaming/engineering capability)
-  const remainingAfter2 = evaluated.filter(e => e.laptop.id !== top1.laptop.id && (!bestValueCandidate || e.laptop.id !== bestValueCandidate.laptop.id));
-  const bestPerfCandidate = [...remainingAfter2].sort((a, b) => {
-    const perfA = (a.laptop.engineering_score + a.laptop.gaming_score + a.laptop.coding_score);
-    const perfB = (b.laptop.engineering_score + b.laptop.gaming_score + b.laptop.coding_score);
+  // Find candidate for Best Performance: prefer OS-compatible laptops within 1.35× budget,
+  // falling back to all remaining options only if none fit those constraints.
+  const remainingAfter2 = evaluated.filter(
+    e => e.laptop.id !== top1.laptop.id && (!bestValueCandidate || e.laptop.id !== bestValueCandidate.laptop.id)
+  );
+  const eligiblePerfPool = remainingAfter2.filter((e) => {
+    const osCompatible = e.scoreBreakdown.softwareCompatibility >= 6;
+    const withinCeiling = !e.laptop.reference_price_inr || e.laptop.reference_price_inr <= answers.budget * 1.35;
+    return osCompatible && withinCeiling;
+  });
+  const perfPool = eligiblePerfPool.length > 0 ? eligiblePerfPool : remainingAfter2;
+
+  const bestPerfCandidate = [...perfPool].sort((a, b) => {
+    const perfA = (a.laptop.engineering_score + a.laptop.gaming_score + a.laptop.coding_score) * 0.7 + a.matchPercentage * 0.9;
+    const perfB = (b.laptop.engineering_score + b.laptop.gaming_score + b.laptop.coding_score) * 0.7 + b.matchPercentage * 0.9;
     if (perfB !== perfA) return perfB - perfA;
-    return a.laptop.slug.localeCompare(b.laptop.slug);
+    return compareSlug(a.laptop.slug, b.laptop.slug);
   })[0];
 
   if (bestPerfCandidate) {

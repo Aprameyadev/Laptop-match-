@@ -56,7 +56,7 @@ const ROLES: Array<{
     icon: GraduationCap,
     badge: 'Curriculum & Software',
     description: 'Expert on university course syllabi (B.Tech, CS, Mech, Civil, Design) & required software (CAD, SolidWorks, Docker, MATLAB).',
-    recommendedModel: 'gemini-3.8-flash',
+    recommendedModel: 'gemini-3.1-flash-lite',
     defaultPrompt: 'Hello! I am your Academic Hardware Advisor. Tell me your degree course (e.g. Mechanical Engineering, CS, Architecture), college year, and budget, and I will tell you the exact hardware requirements and verified laptops that will last your entire college degree.'
   },
   {
@@ -66,7 +66,7 @@ const ROLES: Array<{
     icon: Cpu,
     badge: 'Deep Tech & Benchmarks',
     description: 'Deep technical analysis: GPU TGP wattage, thermal throttling, dual-channel RAM, sRGB color accuracy, and upgradability.',
-    recommendedModel: 'gemini-3.8-flash',
+    recommendedModel: 'gemini-3.1-flash-lite',
     defaultPrompt: 'Greetings! I specialize in dissecting laptop architectures—TGP wattage, thermal heatpipe arrays, display color gamuts (45% NTSC vs 100% sRGB), and SODIMM memory expansion. What laptop specs are you evaluating?'
   },
   {
@@ -76,7 +76,7 @@ const ROLES: Array<{
     icon: Coins,
     badge: 'Price-to-Performance',
     description: 'Maximizing value per Rupee (₹), student education store discounts, and smart performance trade-offs under tight budgets.',
-    recommendedModel: 'gemini-3.5-flash',
+    recommendedModel: 'gemini-3.1-flash-lite',
     defaultPrompt: 'Hi student! My job is making every Rupee count. Whether your budget is under ₹50,000, ₹70,000, or ₹1,00,000, I will help you avoid underpowered traps and get the strongest machine for your money.'
   },
   {
@@ -98,22 +98,22 @@ const MODELS: Array<{
   description: string;
 }> = [
   {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
-    tier: 'Default / Balanced',
-    description: 'Fast, intelligent multi-turn reasoning with up-to-date hardware comprehension.'
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash Lite',
+    tier: 'Default / Fast',
+    description: 'Fast, reliable responses (~3s) ideal for laptop advice and spec checks.'
   },
   {
     id: 'gemini-3.5-flash',
     name: 'Gemini 3.5 Flash',
-    tier: 'General Tasks',
-    description: 'Balanced performance for general questions and budgeting.'
+    tier: 'Detailed / Slower',
+    description: 'More detailed reasoning for deeper comparisons and budgeting.'
   },
   {
-    id: 'gemini-3.1-flash-lite',
-    name: 'Gemini 3.1 Flash Lite',
-    tier: 'Fast / Low Latency',
-    description: 'High-speed responses for quick specification checks.'
+    id: 'gemini-3.8-flash',
+    name: 'Gemini 3.8 Flash',
+    tier: 'Deep Reasoning',
+    description: 'Thorough multi-turn analysis (takes longer to reply).'
   },
   {
     id: 'gemini-3.1-pro-preview',
@@ -131,7 +131,18 @@ const QUICK_PROMPTS = [
   'What is GPU TGP wattage and why does it matter more than raw RTX model names?'
 ];
 
-const STORAGE_KEY = 'laptopmatch_advisor_chat_v1';
+const STORAGE_KEY_PREFIX = 'laptopmatch_advisor_chat_v1';
+
+function isValidChatMessage(value: unknown): value is ChatMessage {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === 'string' &&
+    (item.role === 'user' || item.role === 'assistant') &&
+    typeof item.content === 'string' &&
+    typeof item.timestamp === 'string'
+  );
+}
 
 export function ChatInterface({
   contextLaptopSlug,
@@ -139,9 +150,9 @@ export function ChatInterface({
   isCompact = false,
   onClose
 }: ChatInterfaceProps) {
-  const router = useRouter();
+  const storageKey = `${STORAGE_KEY_PREFIX}:${contextLaptopSlug || 'global'}`;
   const [selectedRole, setSelectedRole] = useState<ChatRole>(initialRole);
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.8-flash');
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.1-flash-lite');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -151,16 +162,39 @@ export function ChatInterface({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+
+  // Close model dropdown on Escape or outside click
+  useEffect(() => {
+    if (!modelDropdownOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModelDropdownOpen(false);
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setModelDropdownOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('keydown', handleKey);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [modelDropdownOpen]);
 
   // Initialize messages from localStorage or default prompt
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(storageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setMessages(parsed);
-          return;
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter(isValidChatMessage).slice(-60);
+          if (valid.length > 0) {
+            setMessages(valid);
+            return;
+          }
         }
       }
     } catch {
@@ -168,29 +202,29 @@ export function ChatInterface({
     }
 
     // Default first message from current role
-    const roleObj = ROLES.find(r => r.id === selectedRole) || ROLES[0];
+    const roleObj = ROLES.find(r => r.id === initialRole) || ROLES[0];
     setMessages([
       {
         id: 'msg-welcome',
         role: 'assistant',
         content: roleObj.defaultPrompt,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        model: selectedModel,
+        model: 'gemini-3.1-flash-lite',
         roleName: roleObj.name
       }
     ]);
-  }, []);
+  }, [storageKey, initialRole]);
 
   // Save messages to localStorage
   useEffect(() => {
     if (messages.length > 0) {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
+        localStorage.setItem(storageKey, JSON.stringify(messages.slice(-60)));
       } catch {
         // storage full / ignored
       }
     }
-  }, [messages]);
+  }, [messages, storageKey]);
 
   // Auto scroll to bottom
   useEffect(() => {
@@ -206,7 +240,7 @@ export function ChatInterface({
     if (newRole === 'fast') {
       setSelectedModel('gemini-3.1-flash-lite');
     } else if (newRole === 'academic' || newRole === 'hardware') {
-      setSelectedModel('gemini-3.8-flash');
+      setSelectedModel('gemini-3.1-flash-lite');
     }
 
     // Append switch notice if conversation has messages
@@ -235,17 +269,24 @@ export function ChatInterface({
     setMessages([initialMsg]);
     setErrorMessage(null);
     try {
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(storageKey);
     } catch {
       // ignore
     }
   };
 
   // Copy message text
-  const handleCopy = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      setErrorMessage('Could not copy automatically. Please select the text manually.');
+    }
   };
 
   // Send message
@@ -272,6 +313,7 @@ export function ChatInterface({
       // Filter only user & assistant content
       const historyPayload = newMessages
         .filter(m => m.content && !m.content.startsWith('*Switched to'))
+        .slice(-20)
         .map(m => ({
           role: m.role,
           content: m.content
@@ -290,10 +332,26 @@ export function ChatInterface({
         })
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { reply?: string; model?: string; error?: string } | null = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
 
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to get a response from Gemini.');
+        if (data?.error) {
+          throw new Error(data.error);
+        }
+        if (res.status === 504 || res.status === 502 || res.status === 503) {
+          throw new Error('The advisor took too long to respond on the server. Please try again with a shorter question.');
+        }
+        throw new Error('The server returned an unexpected error. Please check that the latest code is deployed and GEMINI_API_KEY is configured.');
+      }
+
+      if (!data?.reply) {
+        throw new Error('The server returned an empty response. Please try again.');
       }
 
       const roleObj = ROLES.find(r => r.id === selectedRole);
@@ -330,7 +388,7 @@ export function ChatInterface({
   const CurrentRoleIcon = currentRoleObj.icon;
 
   return (
-    <div className={`flex flex-col bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden ${isCompact ? 'h-[580px]' : 'h-[740px]'}`}>
+    <div className={`flex flex-col bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden ${isCompact ? 'min-h-[380px] h-[min(580px,72dvh)]' : 'min-h-[420px] h-[min(740px,80dvh)]'}`}>
       
       {/* Top Header Bar */}
       <div className="px-4 sm:px-6 py-3.5 bg-stone-900 text-stone-100 flex items-center justify-between gap-3 border-b border-stone-800">
@@ -343,9 +401,11 @@ export function ChatInterface({
               <h3 className="text-sm font-bold text-white tracking-tight truncate">
                 LaptopMatch AI Advisor
               </h3>
-              <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold">
-                Powered by Gemini
-              </span>
+              {!isCompact && (
+                <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold">
+                  Powered by Gemini
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-stone-400 truncate">
               {currentRoleObj.name} · {selectedModel}
@@ -356,8 +416,11 @@ export function ChatInterface({
         {/* Controls: Model Selector, Reset, Close */}
         <div className="flex items-center gap-2 shrink-0">
           {/* Model Switcher Pill */}
-          <div className="relative">
+          <div ref={modelMenuRef} className="relative">
             <button
+              type="button"
+              aria-expanded={modelDropdownOpen}
+              aria-haspopup="menu"
               onClick={() => setModelDropdownOpen(!modelDropdownOpen)}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs border border-stone-700 transition-colors cursor-pointer"
               title="Select Gemini Model"
@@ -566,8 +629,10 @@ export function ChatInterface({
                 {/* Assistant Copy Action */}
                 {!isUser && (
                   <button
+                    type="button"
+                    aria-label="Copy response"
                     onClick={() => handleCopy(msg.id, msg.content)}
-                    className="absolute -bottom-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-white border border-stone-200 text-stone-500 hover:text-stone-900 rounded-md p-1 shadow-xs cursor-pointer"
+                    className="absolute -bottom-2 right-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity bg-white border border-stone-200 text-stone-500 hover:text-stone-900 rounded-md p-1 shadow-xs cursor-pointer"
                     title="Copy response"
                   >
                     {copiedId === msg.id ? (

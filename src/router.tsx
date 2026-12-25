@@ -39,11 +39,21 @@ export function RouterProvider({ children }: { children: ReactNode }) {
 
   const navigate = (to: string) => {
     if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', to);
-      const url = new URL(to, window.location.origin);
-      setPath(url.pathname);
-      setSearchParams(url.searchParams);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      try {
+        const url = new URL(to, window.location.origin);
+        if (url.origin !== window.location.origin) {
+          return;
+        }
+        const normalized = `${url.pathname}${url.search}${url.hash}`;
+        window.history.pushState({}, '', normalized);
+        setPath(url.pathname || '/');
+        setSearchParams(url.searchParams);
+        if (!url.hash) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      } catch {
+        // Ignore malformed navigation targets
+      }
     }
   };
 
@@ -80,8 +90,17 @@ export function Link({
   const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (onClick) onClick(e);
     if (e.defaultPrevented) return;
-    // If not opening in new tab or external
-    if (!href.startsWith('http') && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    // Only intercept plain left-clicks on root-relative same-origin internal links
+    const isInternalPath = href.startsWith('/') && !href.startsWith('//');
+    if (
+      isInternalPath &&
+      !rest.target &&
+      e.button === 0 &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.shiftKey &&
+      !e.altKey
+    ) {
       e.preventDefault();
       navigate(href);
     }

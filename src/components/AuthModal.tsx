@@ -88,10 +88,13 @@ export function AuthModal() {
     const res = await forgotPassword(email);
     setIsSubmitting(false);
     if (res.success) {
-      setSuccessMsg('Reset token generated. Use it below to set your new password.');
       if (res.resetToken) {
+        setSuccessMsg('Reset token generated (sandbox mode). Use it below to set your new password.');
         setGeneratedToken(res.resetToken);
         setResetToken(res.resetToken);
+      } else {
+        setGeneratedToken(null);
+        setSuccessMsg(res.message || 'If that email is registered, password reset instructions have been prepared.');
       }
     } else {
       setError(res.message);
@@ -122,15 +125,22 @@ export function AuthModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm animate-in fade-in duration-200"
+      onClick={closeAuthModal}
+    >
       <div 
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-modal-title"
         className="relative w-full max-w-md bg-white rounded-2xl border border-stone-200 shadow-2xl p-6 sm:p-8 overflow-hidden text-stone-900"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close Button */}
         <button
+          type="button"
           onClick={closeAuthModal}
-          className="absolute top-4 right-4 p-1.5 text-stone-400 hover:text-stone-700 rounded-lg hover:bg-stone-100 transition-colors"
+          className="absolute top-4 right-4 p-1.5 text-stone-400 hover:text-stone-700 rounded-lg hover:bg-stone-100 transition-colors cursor-pointer"
           aria-label="Close dialog"
         >
           <X className="w-5 h-5" />
@@ -142,7 +152,7 @@ export function AuthModal() {
             <ShieldCheck className="w-3.5 h-3.5 text-stone-600" />
             <span>Student Account</span>
           </div>
-          <h2 className="text-2xl font-bold tracking-tight text-stone-900">
+          <h2 id="auth-modal-title" className="text-2xl font-bold tracking-tight text-stone-900">
             {activeTab === 'login' && 'Welcome back'}
             {activeTab === 'signup' && 'Create your account'}
             {activeTab === 'forgot' && 'Reset your password'}
@@ -175,10 +185,11 @@ export function AuthModal() {
         {activeTab === 'login' && (
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Email address</label>
+              <label htmlFor="auth-login-email" className="block text-xs font-semibold text-stone-700 mb-1">Email address</label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-login-email"
                   type="email"
                   required
                   value={email}
@@ -191,11 +202,11 @@ export function AuthModal() {
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-semibold text-stone-700">Password</label>
+                <label htmlFor="auth-login-password" className="block text-xs font-semibold text-stone-700">Password</label>
                 <button
                   type="button"
                   onClick={() => { setError(null); setActiveTab('forgot'); }}
-                  className="text-xs text-stone-500 hover:text-stone-900 transition-colors font-medium"
+                  className="text-xs text-stone-500 hover:text-stone-900 transition-colors font-medium cursor-pointer"
                 >
                   Forgot password?
                 </button>
@@ -203,6 +214,7 @@ export function AuthModal() {
               <div className="relative">
                 <Lock className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-login-password"
                   type="password"
                   required
                   value={password}
@@ -222,17 +234,19 @@ export function AuthModal() {
               <ArrowRight className="w-4 h-4" />
             </button>
 
-            {/* Quick Demo Student Fill Button */}
-            <div className="pt-2 border-t border-stone-100">
-              <button
-                type="button"
-                onClick={fillDemoStudent}
-                className="w-full py-2 px-3 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-medium rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                <span>Quick-fill Demo Account (Alex Sharma)</span>
-              </button>
-            </div>
+            {/* Quick Demo Student Fill Button (Dev Only) */}
+            {import.meta.env.DEV && (
+              <div className="pt-2 border-t border-stone-100">
+                <button
+                  type="button"
+                  onClick={fillDemoStudent}
+                  className="w-full py-2 px-3 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-medium rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Quick-fill Demo Account (Alex Sharma)</span>
+                </button>
+              </div>
+            )}
 
             <div className="text-center pt-2 text-xs text-stone-500">
               Don't have an account yet?{' '}
@@ -251,10 +265,11 @@ export function AuthModal() {
         {activeTab === 'signup' && (
           <form onSubmit={handleSignup} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Full Name</label>
+              <label htmlFor="auth-signup-name" className="block text-xs font-semibold text-stone-700 mb-1">Full Name</label>
               <div className="relative">
                 <UserIcon className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-signup-name"
                   type="text"
                   required
                   value={name}
@@ -266,10 +281,11 @@ export function AuthModal() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Email address</label>
+              <label htmlFor="auth-signup-email" className="block text-xs font-semibold text-stone-700 mb-1">Email address</label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-signup-email"
                   type="email"
                   required
                   value={email}
@@ -281,10 +297,11 @@ export function AuthModal() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Create Password (min. 6 characters)</label>
+              <label htmlFor="auth-signup-password" className="block text-xs font-semibold text-stone-700 mb-1">Create Password (min. 6 characters)</label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-signup-password"
                   type="password"
                   required
                   minLength={6}
@@ -322,10 +339,11 @@ export function AuthModal() {
         {activeTab === 'forgot' && (
           <form onSubmit={handleForgot} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Registered email</label>
+              <label htmlFor="auth-forgot-email" className="block text-xs font-semibold text-stone-700 mb-1">Registered email</label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-forgot-email"
                   type="email"
                   required
                   value={email}
@@ -390,10 +408,11 @@ export function AuthModal() {
         {activeTab === 'reset' && (
           <form onSubmit={handleReset} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Reset Token</label>
+              <label htmlFor="auth-reset-token" className="block text-xs font-semibold text-stone-700 mb-1">Reset Token</label>
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-reset-token"
                   type="text"
                   required
                   value={resetToken}
@@ -405,10 +424,11 @@ export function AuthModal() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">New Password (min 6 chars)</label>
+              <label htmlFor="auth-reset-password" className="block text-xs font-semibold text-stone-700 mb-1">New Password (min 6 chars)</label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id="auth-reset-password"
                   type="password"
                   required
                   minLength={6}

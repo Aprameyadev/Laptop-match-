@@ -9,6 +9,8 @@ export interface Laptop {
   currency: string;
   reference_price_inr?: number; // MSRP reference or undefined
   display_price_text?: string;  // e.g. "Price unavailable" or "₹54,990 (MSRP Ref)"
+  amazonAsin?: string;          // Optional direct Amazon ASIN (e.g. "B0B3C57XLR")
+  amazonUrl?: string;           // Optional direct Amazon product URL or amzn.to short link
   
   // Specifications
   cpu: string;
@@ -273,6 +275,7 @@ export interface MonetizationSettings {
   flipkartAffiliateId: string;
   cuelinksPublisherId: string;
   enableStudentCashbackNotes: boolean;
+  customAmazonLinks?: Record<string, string>;
 }
 
 export interface AffiliateClickEvent {

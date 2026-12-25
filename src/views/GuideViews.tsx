@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from '../router.tsx';
 import { REAL_LAPTOPS_CATALOG } from '../data/laptops.ts';
 import { Laptop } from '../types.ts';
-import { getAffiliateOffersForLaptop, getPrimaryAffiliateOffer } from '../engine/affiliate.ts';
+import { getAmazonOffer, getBrandDirectOffer } from '../engine/affiliate.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useGuideMetadata, usePageMetadata } from '../utils/seo.ts';
 import {
@@ -115,7 +115,7 @@ export const ALL_GUIDES: Record<string, GuideConfig> = {
       { label: 'Battery', detail: 'Minimum 45Wh capacity with 65W USB-C or barrel fast charging' }
     ],
     trapToAvoid: 'Buying a "gaming-branded" laptop with a 4-year-old GTX 1650 and a 35Wh battery that lasts only 60 minutes off the wall charger.',
-    filterFn: (l: Laptop) => (l.reference_price_inr || 0) <= 65000 || l.value_score >= 88
+    filterFn: (l: Laptop) => (typeof l.reference_price_inr === 'number' && l.reference_price_inr <= 65000) || l.value_score >= 88
   },
 
   'under-70000': {
@@ -138,7 +138,7 @@ export const ALL_GUIDES: Record<string, GuideConfig> = {
       { label: 'Keyboard', detail: 'Backlit keyboard with at least 1.3mm travel for comfortable essay writing' }
     ],
     trapToAvoid: 'Prioritizing a high-wattage gaming laptop when your course only requires writing and coding, saddling yourself with a heavy 2.3kg brick and short battery life.',
-    filterFn: (l: Laptop) => (l.reference_price_inr || 0) <= 75000 && l.ram >= 16
+    filterFn: (l: Laptop) => typeof l.reference_price_inr === 'number' && l.reference_price_inr <= 75000 && l.ram >= 16
   },
 
   'under-100000': {
@@ -161,7 +161,7 @@ export const ALL_GUIDES: Record<string, GuideConfig> = {
       { label: 'Trackpad', detail: 'Large precision glass trackpad with tactile gesture rejection' }
     ],
     trapToAvoid: 'Buying an 8GB baseline MacBook at ₹90k+ without considering that unified memory cannot be upgraded after purchase.',
-    filterFn: (l: Laptop) => (l.reference_price_inr || 0) >= 65000 || l.operating_system === 'macOS' || l.build_quality.includes('Aluminum')
+    filterFn: (l: Laptop) => (typeof l.reference_price_inr === 'number' && l.reference_price_inr >= 65000) || l.operating_system === 'macOS' || l.build_quality.includes('Aluminum')
   }
 };
 
@@ -199,35 +199,35 @@ const ENGINEERING_SOFTWARE_MATRIX = [
   }
 ];
 
-// Curated Engineering Laptops with branch explanations
+// Curated Engineering Laptops with branch explanations (strictly matching catalog slugs & specs)
 const CURATED_ENGINEERING_LAPTOPS = [
   {
-    slug: 'lenovo-legion-pro-5-gen-8',
-    branchSuitability: 'Mechanical, Aerospace & Automotive Engineering',
+    slug: 'lenovo-loq-15-intel-rtx-4050',
+    branchSuitability: 'Mechanical, Aerospace, AI & Robotics Engineering',
     roleBadge: 'Top Heavy Simulation & CAD Pick',
-    whyBest: 'Equipped with an Intel Core i7-13700HX (16 Cores) and NVIDIA GeForce RTX 4060 with full 140W TGP. Dual Legion ColdFront 5.0 vapor-chamber cooling maintains sustained clock speeds during hour-long ANSYS FEA meshes and multi-component SolidWorks assemblies.',
-    tradeoff: 'Heavier at 2.5kg; requires power adapter for full GPU performance in labs.'
+    whyBest: 'Intel Core i5-13450HX (10 Cores) paired with NVIDIA GeForce RTX 4050 (6GB GDDR6, 95W TGP) and dual upgradeable DDR5 slots. Delivers reliable CUDA and OpenGL viewport acceleration for SolidWorks, ANSYS, Blender, and PyTorch labs.',
+    tradeoff: 'Heavier at 2.38kg with ~3.5 to 4.5 hours of light unplugged battery life; carry the 170W charger for heavy lab work.'
   },
   {
-    slug: 'asus-rog-zephyrus-g14-2024',
-    branchSuitability: 'Computer, Robotics & Biomedical Engineering',
-    roleBadge: 'Best Compact Powerhouse (1.5kg)',
-    whyBest: 'Combines AMD Ryzen 7 8845HS and RTX 4060 in an ultra-sleek 1.5kg aluminum chassis with a 120Hz OLED display. Ideal for students who commute across campus daily and need both CAD rendering power and 7+ hours of battery life.',
-    tradeoff: 'Higher price point; RAM is soldered so must configure 16GB/32GB at purchase.'
+    slug: 'asus-tuf-gaming-a15-ryzen-7-rtx-3050',
+    branchSuitability: 'Mechanical & Civil Engineering (Value GPU)',
+    roleBadge: 'Best Budget Dedicated GPU Pick',
+    whyBest: 'AMD Ryzen 7 7435HS (8 Cores / 16 Threads) with NVIDIA GeForce RTX 3050 (4GB GDDR6, 75W TGP) and upgradeable RAM/SSD slots in a MIL-STD-810H rugged chassis. Handles AutoCAD 3D, SolidWorks student assemblies, and esports smoothly.',
+    tradeoff: 'The Ryzen 7 7435HS lacks an integrated GPU, limiting unplugged battery life to ~2.5–3.5 hours; bring the charger to campus.'
   },
   {
-    slug: 'lenovo-loq-15-intel',
-    branchSuitability: 'Mechanical & Civil Engineering (Budget)',
-    roleBadge: 'Best Value Engineering Pick',
-    whyBest: 'Offers verified Intel Core i5-13450HX and NVIDIA RTX 3050 (6GB GDDR6) with dual SO-DIMM upgradeable slots. Delivers full Windows DirectX/OpenGL compatibility for SolidWorks and AutoCAD under ₹75,000.',
-    tradeoff: 'Modest battery runtime (~4 hours unplugged); plastic chassis.'
+    slug: 'asus-zenbook-14-oled-um3406',
+    branchSuitability: 'Computer, Data Science & Commuting Students',
+    roleBadge: 'Best Compact Powerhouse (1.28kg)',
+    whyBest: 'AMD Ryzen 7 8845HS with fast Radeon 780M graphics, 1TB PCIe 4.0 SSD, large 75Wh battery, and a 120Hz 3K OLED display in a 1.28kg metal body. Ideal when daily campus portability and long unplugged hours matter most.',
+    tradeoff: 'Soldered 16GB LPDDR5X RAM cannot be upgraded later, and integrated graphics are slower than RTX GPUs for heavy 3D rendering.'
   },
   {
-    slug: 'dell-g15-5530',
-    branchSuitability: 'Electrical, Electronics & Civil Engineering',
-    roleBadge: 'Rugged Durability Pick',
-    whyBest: 'Intel Core i7-13650HX with RTX 4050 graphics and Alienware-inspired thermal cooling architecture. Offers generous port selection including full-size HDMI 2.1, RJ-45 Ethernet, and 3x USB 3.2 Type-A ports for lab instrument hookups.',
-    tradeoff: 'Bulky 2.8kg footprint and large 240W charging brick.'
+    slug: 'lenovo-thinkpad-e14-gen-5-amd',
+    branchSuitability: 'Electrical, Electronics & CS Labs',
+    roleBadge: 'Durable Lab & Typing Pick',
+    whyBest: 'AMD Ryzen 5 7530U with 16GB upgradeable RAM, full-size RJ-45 Gigabit Ethernet, spill-resistant ThinkPad keyboard, and MIL-STD-810H aluminum lid. Built for dependable 4-year coding, MATLAB, and networking coursework.',
+    tradeoff: 'Basic integrated Vega 7 graphics and 45% NTSC display are not meant for heavy 3D CAD rendering or color-critical design.'
   }
 ];
 
@@ -313,11 +313,19 @@ export function GuideView({ guideKey }: { guideKey: string }) {
             <span>Table of Contents</span>
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <a href="#factors" className="hover:text-stone-950 hover:underline">1. Critical Hardware Factors for Engineering</a>
-            <a href="#software" className="hover:text-stone-950 hover:underline">2. Common Engineering Software & Workloads</a>
-            <a href="#curated-laptops" className="hover:text-stone-950 hover:underline">3. Curated Engineering Laptop Recommendations</a>
-            <a href="#os-verdict" className="hover:text-stone-950 hover:underline">4. The OS Dilemma: Windows vs. Mac</a>
-            <a href="#traps" className="hover:text-stone-950 hover:underline">5. Common Traps to Avoid</a>
+            <a href="#factors" className="hover:text-stone-950 hover:underline">1. Critical Hardware Factors</a>
+            {isEngineering && (
+              <a href="#software" className="hover:text-stone-950 hover:underline">2. Common Engineering Software & Workloads</a>
+            )}
+            <a href="#curated-laptops" className="hover:text-stone-950 hover:underline">
+              {isEngineering ? '3.' : '2.'} Recommended Laptops
+            </a>
+            <a href="#os-verdict" className="hover:text-stone-950 hover:underline">
+              {isEngineering ? '4.' : '3.'} The OS Dilemma: Windows vs. Mac
+            </a>
+            <a href="#traps" className="hover:text-stone-950 hover:underline">
+              {isEngineering ? '5.' : '4.'} Common Traps to Avoid
+            </a>
           </div>
         </section>
 
@@ -326,10 +334,12 @@ export function GuideView({ guideKey }: { guideKey: string }) {
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400">Section 1</span>
             <h2 className="text-xl sm:text-2xl font-bold text-stone-900 mt-1">
-              Critical Hardware Factors for Engineering Students
+              {isEngineering ? 'Critical Hardware Factors for Engineering Students' : 'Key Specs to Look For'}
             </h2>
             <p className="text-xs sm:text-sm text-stone-600 mt-1">
-              Engineering software differs fundamentally from typical office apps or light code editors. Here is what matters under the hood:
+              {isEngineering
+                ? 'Engineering software differs fundamentally from typical office apps or light code editors. Here is what matters under the hood:'
+                : 'Focus on these hardware benchmarks so your laptop stays responsive throughout your degree:'}
             </p>
           </div>
 
@@ -406,12 +416,14 @@ export function GuideView({ guideKey }: { guideKey: string }) {
         <section id="curated-laptops" className="space-y-6 mb-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400">Section 3</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400">
+                Section {isEngineering ? '3' : '2'}
+              </span>
               <h2 className="text-2xl font-bold text-stone-900">
-                Curated Engineering Laptop Recommendations
+                {isEngineering ? 'Curated Engineering Laptop Recommendations' : `Recommended Laptops for ${guide.badge}`}
               </h2>
               <p className="text-xs text-stone-500 mt-0.5">
-                Every model below has verified technical specifications, confirmed dual-fan cooling, and tested compatibility with engineering software.
+                Every model below matches our verified catalog specifications and links cleanly to Amazon India and official brand stores.
               </p>
             </div>
             <span className="text-xs text-stone-400 self-start sm:self-center">Development catalog data</span>
@@ -419,13 +431,22 @@ export function GuideView({ guideKey }: { guideKey: string }) {
 
           {/* Curated Laptop Cards with Real Specs, Branch Suitability, and Affiliate CTAs */}
           <div className="space-y-6">
-            {CURATED_ENGINEERING_LAPTOPS.map((curated) => {
+            {(isEngineering
+              ? CURATED_ENGINEERING_LAPTOPS
+              : REAL_LAPTOPS_CATALOG.filter(guide.filterFn).map((lap) => ({
+                  slug: lap.slug,
+                  branchSuitability: guide.badge,
+                  roleBadge: lap.value_score >= 92 ? 'Top Value Pick' : lap.coding_score >= 92 ? 'Top Performance Pick' : 'Verified Pick',
+                  whyBest: lap.who_its_for || lap.performance_overview,
+                  tradeoff: lap.cons[0] || lap.warnings[0] || 'Check exact SKU specs before purchasing.'
+                }))
+            ).map((curated) => {
               const laptop = REAL_LAPTOPS_CATALOG.find(l => l.slug === curated.slug);
               if (!laptop) return null;
 
               const isSaved = isLaptopSaved(laptop.slug);
-              const offers = getAffiliateOffersForLaptop(laptop);
-              const primaryOffer = getPrimaryAffiliateOffer(laptop);
+              const amazonOffer = getAmazonOffer(laptop);
+              const brandOffer = getBrandDirectOffer(laptop);
 
               return (
                 <div 
@@ -515,17 +536,30 @@ export function GuideView({ guideKey }: { guideKey: string }) {
                     </div>
 
                     {/* Verified Affiliate Links */}
-                    {primaryOffer && (
-                      <div className="flex items-center gap-2">
-                        <a
-                          href={primaryOffer.affiliate_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="py-2 px-4 bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
-                        >
-                          <span>Check Price on {primaryOffer.partner_name}</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
+                    {(amazonOffer || brandOffer) && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {amazonOffer && (
+                          <a
+                            href={amazonOffer.affiliate_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-2 px-4 bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold rounded-xl shadow-sm flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <span>Buy on Amazon</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                        {brandOffer && (
+                          <a
+                            href={brandOffer.affiliate_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="py-2 px-4 bg-white hover:bg-stone-50 text-stone-800 border border-stone-300 font-semibold rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <span>{brandOffer.partner_name}</span>
+                            <ExternalLink className="w-3.5 h-3.5 text-stone-500" />
+                          </a>
+                        )}
                       </div>
                     )}
                   </div>

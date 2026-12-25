@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback, useMemo } from 'react';
 import { UserProfile, SavedLaptopItem, SavedQuizResult, SavedRecommendationSummary, QuizAnswers } from '../types.ts';
 
 interface AuthContextType {
@@ -43,11 +43,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authModalTab, setAuthModalTab] = useState<'login' | 'signup' | 'forgot' | 'reset'>('login');
 
-  const savedLaptopSlugs = new Set(savedLaptops.map(item => item.laptop_slug));
+  const savedLaptopSlugs = useMemo(
+    () => new Set(savedLaptops.map(item => item.laptop_slug)),
+    [savedLaptops]
+  );
 
   const isLaptopSaved = useCallback((slug: string) => {
     return savedLaptopSlugs.has(slug);
   }, [savedLaptopSlugs]);
+
+  const safeSetToken = (value: string) => {
+    try {
+      localStorage.setItem('laptopmatch_token', value);
+    } catch {
+      // Ignore storage errors (private browsing / quota)
+    }
+  };
+
+  const safeRemoveToken = () => {
+    try {
+      localStorage.removeItem('laptopmatch_token');
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   // Load Saved Laptops and Results from API
   const refreshUserData = useCallback(async () => {
@@ -67,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!meRes.ok) {
         // Token expired or invalid
-        localStorage.removeItem('laptopmatch_token');
+        safeRemoveToken();
         setToken(null);
         setUser(null);
         setSavedLaptops([]);
@@ -130,7 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { success: false, error: data.error || 'Invalid credentials' };
       }
 
-      localStorage.setItem('laptopmatch_token', data.token);
+      safeSetToken(data.token);
       setToken(data.token);
       setUser(data.user);
       setAuthModalOpen(false);
@@ -154,7 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { success: false, error: data.error || 'Failed to create account.' };
       }
 
-      localStorage.setItem('laptopmatch_token', data.token);
+      safeSetToken(data.token);
       setToken(data.token);
       setUser(data.user);
       setAuthModalOpen(false);
@@ -176,7 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore
     } finally {
-      localStorage.removeItem('laptopmatch_token');
+      safeRemoveToken();
       setToken(null);
       setUser(null);
       setSavedLaptops([]);

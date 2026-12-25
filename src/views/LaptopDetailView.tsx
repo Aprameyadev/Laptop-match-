@@ -3,7 +3,7 @@ import { useRouter, Link } from '../router.tsx';
 import { Laptop } from '../types.ts';
 import { db } from '../db/store.ts';
 import { useAuth } from '../context/AuthContext.tsx';
-import { getAffiliateOffersForLaptop, getPrimaryAffiliateOffer } from '../engine/affiliate.ts';
+import { getAffiliateOffersForLaptop, getAmazonOffer, getBrandDirectOffer } from '../engine/affiliate.ts';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -92,7 +92,8 @@ export function LaptopDetailView({ slug }: { slug: string }) {
     return <NotFoundView requestedSlug={slug} />;
   }
 
-  const primaryOffer = getPrimaryAffiliateOffer(laptop);
+  const amazonOffer = getAmazonOffer(laptop);
+  const brandOffer = getBrandDirectOffer(laptop);
   const allOffers = getAffiliateOffersForLaptop(laptop);
   const isSaved = isLaptopSaved(laptop.slug);
 
@@ -193,7 +194,7 @@ export function LaptopDetailView({ slug }: { slug: string }) {
                   onClick={() => {
                     const priceText = laptop.reference_price_inr ? `around ₹${laptop.reference_price_inr.toLocaleString('en-IN')}` : '';
                     const shareText = `🔥 Check this laptop for college: ${laptop.brand} ${laptop.model} ${priceText}. Syllabus test & student pricing: ${window.location.href}`;
-                    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`, '_blank');
+                    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`, '_blank', 'noopener,noreferrer');
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition-colors cursor-pointer"
                   title="Share to College WhatsApp Group"
@@ -202,15 +203,27 @@ export function LaptopDetailView({ slug }: { slug: string }) {
                   <span>WhatsApp</span>
                 </button>
 
-                {primaryOffer && (
+                {amazonOffer && (
                   <a
-                    href={primaryOffer.affiliate_url}
+                    href={amazonOffer.affiliate_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <span>Check on {primaryOffer.partner_name || primaryOffer.retailer_name}</span>
+                    <span>Buy on Amazon</span>
                     <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+
+                {brandOffer && (
+                  <a
+                    href={brandOffer.affiliate_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-stone-50 text-stone-800 border border-stone-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span>{brandOffer.partner_name || brandOffer.retailer_name}</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-stone-500" />
                   </a>
                 )}
 

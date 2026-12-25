@@ -21,6 +21,7 @@ import { getAllStudentDeals } from '../engine/deals.ts';
 import { StudentDeal, Laptop } from '../types.ts';
 import { PriceDropAlertModal } from '../components/PriceDropAlertModal.tsx';
 import { usePageMetadata } from '../utils/seo.ts';
+import { getAmazonOffer, getBrandDirectOffer } from '../engine/affiliate.ts';
 
 type DealFilter = 'all' | 'under-50k' | 'under-70k' | 'engineering' | 'apple' | 'max-discount';
 
@@ -52,7 +53,7 @@ export function DealsView() {
   const filteredDeals = deals.filter(deal => {
     if (filter === 'under-50k') return deal.deal_price_inr <= 50000;
     if (filter === 'under-70k') return deal.deal_price_inr <= 70000;
-    if (filter === 'engineering') return deal.laptop.ram >= 16 || deal.laptop.gpu_vram.includes('GB');
+    if (filter === 'engineering') return deal.laptop.gpu_vram.includes('GB') || deal.laptop.engineering_score >= 80;
     if (filter === 'apple') return deal.laptop.brand.toLowerCase() === 'apple';
     if (filter === 'max-discount') return deal.discount_percentage >= 25;
     return true;
@@ -62,16 +63,20 @@ export function DealsView() {
   const spotlightDeal = deals[0];
 
   const handleShareWhatsApp = (deal: StudentDeal) => {
-    const text = `🔥 College Laptop Deal Alert: ${deal.laptop.brand} ${deal.laptop.model} is down to ₹${deal.deal_price_inr.toLocaleString('en-IN')} (Save ₹${deal.discount_amount_inr.toLocaleString('en-IN')} + extra student coupon)! Checked specs & college syllabus test here: ${window.location.origin}/laptop/${deal.laptop.slug}`;
+    const text = `College Laptop Deal Alert: ${deal.laptop.brand} ${deal.laptop.model} is around ₹${deal.deal_price_inr.toLocaleString('en-IN')} (Indicative savings ₹${deal.discount_amount_inr.toLocaleString('en-IN')}). Check specs & syllabus fit here: ${window.location.origin}/laptops/${deal.laptop.slug}`;
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const handleCopyLink = (deal: StudentDeal) => {
-    const url = `${window.location.origin}/laptop/${deal.laptop.slug}`;
-    navigator.clipboard.writeText(url);
-    setCopiedDealId(deal.id);
-    setTimeout(() => setCopiedDealId(null), 2500);
+  const handleCopyLink = async (deal: StudentDeal) => {
+    const url = `${window.location.origin}/laptops/${deal.laptop.slug}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedDealId(deal.id);
+      setTimeout(() => setCopiedDealId(null), 2500);
+    } catch {
+      setCopiedDealId(null);
+    }
   };
 
   return (
@@ -101,8 +106,8 @@ export function DealsView() {
           </div>
 
           <div className="flex items-center gap-2 text-xs text-stone-500 shrink-0">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-            <span>Price verified 14 mins ago</span>
+            <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+            <span>Indicative student deals — verify live price at retailer</span>
           </div>
         </div>
 
@@ -171,14 +176,29 @@ export function DealsView() {
 
                 <div className="space-y-2">
                   <a
-                    href={spotlightDeal.retailer_offers[0]?.redirectUrl || `/laptop/${spotlightDeal.laptop.slug}`}
+                    href={getAmazonOffer(spotlightDeal.laptop)?.affiliate_url || spotlightDeal.retailer_offers[0]?.redirectUrl || `/laptops/${spotlightDeal.laptop.slug}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs shadow flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    className="w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs shadow flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap"
                   >
-                    <span>Claim Verified Deal</span>
+                    <span>Buy on Amazon</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
+                  {(() => {
+                    const brandOffer = getBrandDirectOffer(spotlightDeal.laptop);
+                    if (!brandOffer) return null;
+                    return (
+                      <a
+                        href={brandOffer.affiliate_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-200 font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <span>{brandOffer.partner_name}</span>
+                        <ExternalLink className="w-3 h-3 text-stone-400" />
+                      </a>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -305,7 +325,7 @@ export function DealsView() {
                 {/* Laptop Title */}
                 <div>
                   <Link
-                    href={`/laptop/${deal.laptop.slug}`}
+                    href={`/laptops/${deal.laptop.slug}`}
                     className="text-base font-extrabold text-stone-900 hover:text-amber-700 transition-colors line-clamp-1"
                   >
                     {deal.laptop.brand} {deal.laptop.model}
@@ -348,21 +368,27 @@ export function DealsView() {
                     Available Live Stores
                   </span>
 
-                  {deal.retailer_offers.map((offer, idx) => (
-                    <a
-                      key={idx}
-                      href={offer.redirectUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center justify-between p-2 rounded-xl hover:bg-stone-50 border border-stone-100 hover:border-stone-200 transition-colors text-xs"
-                    >
-                      <span className="text-stone-700 font-medium">{offer.retailer}</span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-stone-900">₹{offer.price.toLocaleString('en-IN')}</span>
-                        <ExternalLink className="w-3 h-3 text-stone-400" />
-                      </div>
-                    </a>
-                  ))}
+                  {deal.retailer_offers.map((offer, idx) => {
+                    const isAmazon = offer.domain === 'amazon.in';
+                    const resolvedHref = isAmazon
+                      ? (getAmazonOffer(deal.laptop)?.affiliate_url || offer.redirectUrl)
+                      : offer.redirectUrl;
+                    return (
+                      <a
+                        key={idx}
+                        href={resolvedHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between p-2 rounded-xl hover:bg-stone-50 border border-stone-100 hover:border-stone-200 transition-colors text-xs"
+                      >
+                        <span className="text-stone-700 font-medium">{offer.retailer}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-stone-900 tabular-nums">₹{offer.price.toLocaleString('en-IN')}</span>
+                          <ExternalLink className="w-3 h-3 text-stone-400" />
+                        </div>
+                      </a>
+                    );
+                  })}
                 </div>
 
               </div>
@@ -370,13 +396,13 @@ export function DealsView() {
               {/* Card Footer Actions */}
               <div className="p-5 pt-0 border-t border-stone-100 mt-2 space-y-2">
                 <a
-                  href={deal.retailer_offers[0]?.redirectUrl}
+                  href={getAmazonOffer(deal.laptop)?.affiliate_url || deal.retailer_offers[0]?.redirectUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full py-2.5 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 text-white font-bold text-xs shadow flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold text-xs shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <span>Claim Student Deal</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Buy on Amazon</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
                 </a>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -402,6 +428,19 @@ export function DealsView() {
 
             </div>
           ))}
+          {filteredDeals.length === 0 && (
+            <div className="col-span-full bg-white rounded-3xl border border-stone-200 p-10 text-center space-y-3">
+              <p className="text-sm font-bold text-stone-900">No deals match this filter right now.</p>
+              <p className="text-xs text-stone-500">Try clearing the filter to browse all student laptops and offers.</p>
+              <button
+                type="button"
+                onClick={() => setFilter('all')}
+                className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Clear Filter
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Why Buy Through LaptopMatch Trust Card */}

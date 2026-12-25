@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useRouter, Link } from '../router.tsx';
 import { QuizAnswers, RecommendationResult, SavedRecommendationSummary } from '../types.ts';
 import { getRecommendations } from '../engine/scoring.ts';
+import { QuizAnswersSchema, decodeQuizAnswers, encodeQuizAnswers } from '../engine/validation.ts';
 import { REAL_LAPTOPS_CATALOG } from '../data/laptops.ts';
 import { useAuth } from '../context/AuthContext.tsx';
-import { getPrimaryAffiliateOffer, getAffiliateOffersForLaptop } from '../engine/affiliate.ts';
+import { getAmazonOffer, getBrandDirectOffer } from '../engine/affiliate.ts';
 import {
   Sparkles,
   ArrowRight,
@@ -32,57 +33,65 @@ import { LoanJustificationModal } from '../components/LoanJustificationModal.tsx
 import { Laptop } from '../types.ts';
 
 export function ResultsView() {
-  const { navigate } = useRouter();
+  const { navigate, searchParams } = useRouter();
   const { user, isLaptopSaved, saveLaptop, removeSavedLaptop, saveQuizResult, openAuthModal } = useAuth();
 
   const [recommendations, setRecommendations] = useState<RecommendationResult[]>([]);
   const [answers, setAnswers] = useState<QuizAnswers | null>(null);
   const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [savedQuizState, setSavedQuizState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [selectedLaptopForLoan, setSelectedLaptopForLoan] = useState<Laptop | null>(null);
 
   useEffect(() => {
+    const fallbackAnswers: QuizAnswers = {
+      course: 'Computer Science / IT / Software',
+      mainUse: 'Coding and programming',
+      budget: 75000,
+      gamingPreference: 'Casual / Indie / Esports',
+      portabilityPreference: 'Balanced (1.4kg - 1.8kg)',
+      batteryPreference: 'Normal campus day (5-7 hours)',
+      priorityFactor: 'Best value for money',
+      preferredBrands: ['Apple', 'Lenovo', 'ASUS'],
+      requiredSoftware: ['VS Code / Docker']
+    };
+
     try {
+      const encodedParam = searchParams.get('q');
+      const fromUrl = encodedParam ? decodeQuizAnswers(encodedParam) : null;
+
+      if (fromUrl) {
+        setAnswers(fromUrl);
+        setRecommendations(getRecommendations(REAL_LAPTOPS_CATALOG, fromUrl));
+        return;
+      }
+
+      if (encodedParam && !fromUrl) {
+        setNotice('That shared results link looked incomplete or invalid, so we loaded your latest saved quiz instead.');
+      }
+
       const stored = localStorage.getItem('laptopmatch_latest_submission') || localStorage.getItem('laptopmatch_quiz_progress_v1');
       if (stored) {
-        const parsed: QuizAnswers = JSON.parse(stored);
-        setAnswers(parsed);
-        const recs = getRecommendations(REAL_LAPTOPS_CATALOG, parsed);
-        setRecommendations(recs);
-      } else {
-        // Fallback default quiz
-        const defaultAnswers: QuizAnswers = {
-          course: 'Computer Science / IT',
-          mainUse: 'Coding and programming',
-          budget: 75000,
-          gamingPreference: 'Casual / Indie / Esports',
-          portabilityPreference: 'Balanced (1.4kg - 1.8kg)',
-          batteryPreference: 'Normal campus day (5-7 hours)',
-          priorityFactor: 'Best value for money',
-          preferredBrands: ['Apple', 'Lenovo', 'ASUS'],
-          requiredSoftware: ['VS Code / Docker']
-        };
-        setAnswers(defaultAnswers);
-        setRecommendations(getRecommendations(REAL_LAPTOPS_CATALOG, defaultAnswers));
+        const parsed: unknown = JSON.parse(stored);
+        const validated = QuizAnswersSchema.safeParse(parsed);
+        if (validated.success) {
+          setAnswers(validated.data);
+          setRecommendations(getRecommendations(REAL_LAPTOPS_CATALOG, validated.data));
+          return;
+        }
       }
+
+      setAnswers(fallbackAnswers);
+      setRecommendations(getRecommendations(REAL_LAPTOPS_CATALOG, fallbackAnswers));
     } catch {
-      setRecommendations(getRecommendations(REAL_LAPTOPS_CATALOG, {
-        course: 'General College',
-        mainUse: 'College work and classes',
-        budget: 65000,
-        gamingPreference: 'No gaming',
-        portabilityPreference: 'Balanced (1.4kg - 1.8kg)',
-        batteryPreference: 'Normal campus day (5-7 hours)',
-        priorityFactor: 'Best value for money',
-        preferredBrands: [],
-        requiredSoftware: []
-      }));
+      setAnswers(fallbackAnswers);
+      setRecommendations(getRecommendations(REAL_LAPTOPS_CATALOG, fallbackAnswers));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [searchParams]);
 
   const toggleCompare = (slug: string) => {
     setSelectedForCompare(prev => {
@@ -90,7 +99,7 @@ export function ResultsView() {
         return prev.filter(s => s !== slug);
       }
       if (prev.length >= 3) {
-        alert('You can compare a maximum of 3 laptops at a time.');
+        setNotice('You can compare a maximum of 3 laptops at a time.');
         return prev;
       }
       return [...prev, slug];
@@ -145,12 +154,20 @@ export function ResultsView() {
     }
   };
 
-  const handleShare = () => {
-    const url = window.location.origin + '/quiz';
+  const handleShare = async () => {
+    const shareUrl = answers
+      ? `${window.location.origin}/results?q=${encodeQuizAnswers(answers)}`
+      : `${window.location.origin}/quiz`;
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(url);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 2000);
+      } catch {
+        setNotice('Could not copy link automatically. Please copy the URL from your browser address bar.');
+      }
+    } else {
+      setNotice('Clipboard is unavailable in this browser. Copy the URL from your address bar to share.');
     }
   };
 
@@ -236,6 +253,18 @@ export function ResultsView() {
             <span>Real-time price feed disconnected · Live prices marked "Price unavailable"</span>
           </div>
         </div>
+
+        {notice && (
+          <div role="status" className="mb-6 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>{notice}</span>
+            </div>
+            <button type="button" onClick={() => setNotice(null)} className="text-amber-700 hover:text-amber-950 font-semibold cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Engineering Guide Callout if course is engineering */}
         {answers?.course.includes('Engineering') && (
@@ -519,22 +548,37 @@ export function ResultsView() {
                         <ArrowRight className="w-3.5 h-3.5" />
                       </Link>
 
-                      {/* Affiliate Partner Offer */}
+                      {/* Affiliate Partner Offers: Amazon Primary + Brand Store Secondary */}
                       {(() => {
-                        const primaryOffer = getPrimaryAffiliateOffer(lap);
-                        if (!primaryOffer) return null;
-                        const partnerTitle = primaryOffer.partner_name || primaryOffer.retailer_name;
+                        const amazonOffer = getAmazonOffer(lap);
+                        const brandOffer = getBrandDirectOffer(lap);
                         return (
-                          <a
-                            href={primaryOffer.affiliate_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-bold transition-all shadow-sm cursor-pointer"
-                            title={`Check authentic student pricing on ${partnerTitle}`}
-                          >
-                            <span>Check on {partnerTitle}</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
+                          <>
+                            {amazonOffer && (
+                              <a
+                                href={amazonOffer.affiliate_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-bold transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+                                title="Buy or check live pricing on Amazon India"
+                              >
+                                <span>Buy on Amazon</span>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                            {brandOffer && (
+                              <a
+                                href={brandOffer.affiliate_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-stone-300 hover:border-stone-400 bg-white hover:bg-stone-50 text-stone-800 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                title={`Check student offer on ${brandOffer.partner_name || brandOffer.retailer_name}`}
+                              >
+                                <span>{brandOffer.partner_name || brandOffer.retailer_name}</span>
+                                <ExternalLink className="w-3.5 h-3.5 text-stone-500" />
+                              </a>
+                            )}
+                          </>
                         );
                       })()}
 

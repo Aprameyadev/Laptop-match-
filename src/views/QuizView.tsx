@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from '../router.tsx';
 import { QuizAnswers } from '../types.ts';
-import { QuizAnswersSchema } from '../engine/validation.ts';
+import { QuizAnswersSchema, encodeQuizAnswers } from '../engine/validation.ts';
 import { usePageMetadata } from '../utils/seo.ts';
 import {
   ArrowRight,
@@ -24,9 +24,19 @@ import {
 } from 'lucide-react';
 
 const STORAGE_KEY = 'laptopmatch_quiz_progress_v1';
+const STEP_STORAGE_KEY = 'laptopmatch_quiz_step_v1';
+
+const ALLOWED_MAIN_USES = new Set([
+  'Coding and programming',
+  'Engineering or CAD',
+  'Design and creative work',
+  'College work and classes',
+  'Gaming',
+  'Video editing'
+]);
 
 const INITIAL_ANSWERS: QuizAnswers = {
-  course: 'Computer Science / IT',
+  course: 'Computer Science / IT / Software',
   mainUse: 'Coding and programming',
   budget: 70000,
   gamingPreference: 'Casual / Indie / Esports',
@@ -39,19 +49,33 @@ const INITIAL_ANSWERS: QuizAnswers = {
 
 export function QuizView() {
   const { navigate, searchParams } = useRouter();
+  const submitTimerRef = useRef<number | null>(null);
 
-  // Load from local storage or defaults
+  // Load and validate saved answers from localStorage
   const [answers, setAnswers] = useState<QuizAnswers>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed: unknown = JSON.parse(saved);
+        const validated = QuizAnswersSchema.safeParse(parsed);
+        if (validated.success) {
+          return validated.data;
+        }
       }
     } catch {}
     return INITIAL_ANSWERS;
   });
 
-  const [currentStep, setCurrentStep] = useState<number>(1);
+  const [currentStep, setCurrentStep] = useState<number>(() => {
+    try {
+      const savedStep = Number(localStorage.getItem(STEP_STORAGE_KEY));
+      if (Number.isInteger(savedStep) && savedStep >= 1 && savedStep <= 9) {
+        return savedStep;
+      }
+    } catch {}
+    return 1;
+  });
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isCalculating, setIsCalculating] = useState<boolean>(false);
 
@@ -67,20 +91,40 @@ export function QuizView() {
     ]
   });
 
-  // Check URL query parameters (e.g., if arriving from questionnaire preview)
+  // Check URL query parameters against strict allowlist
   useEffect(() => {
-    const previewUse = searchParams.get('use') || localStorage.getItem('laptopmatch_preview_use');
-    if (previewUse) {
-      setAnswers(prev => ({ ...prev, mainUse: previewUse }));
+    let previewUse: string | null = null;
+    try {
+      previewUse = searchParams.get('use') || localStorage.getItem('laptopmatch_preview_use');
+    } catch {
+      previewUse = searchParams.get('use');
+    }
+    if (previewUse && ALLOWED_MAIN_USES.has(previewUse)) {
+      setAnswers(prev => ({ ...prev, mainUse: previewUse as string }));
     }
   }, [searchParams]);
 
-  // Persist answers to localStorage whenever they change
+  // Persist answers & step to localStorage whenever they change
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(answers));
     } catch {}
   }, [answers]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STEP_STORAGE_KEY, String(currentStep));
+    } catch {}
+  }, [currentStep]);
+
+  // Clean up submit timer on unmount
+  useEffect(() => {
+    return () => {
+      if (submitTimerRef.current !== null) {
+        window.clearTimeout(submitTimerRef.current);
+      }
+    };
+  }, []);
 
   const totalSteps = 9;
   const progressPercent = Math.round((currentStep / totalSteps) * 100);
@@ -180,13 +224,18 @@ export function QuizView() {
   };
 
   const handleRestart = () => {
-    if (window.confirm('Reset questionnaire answers to start over?')) {
-      setAnswers(INITIAL_ANSWERS);
-      setCurrentStep(1);
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-      } catch {}
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
     }
+    setAnswers(INITIAL_ANSWERS);
+    setCurrentStep(1);
+    setConfirmReset(false);
+    setValidationError(null);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(STEP_STORAGE_KEY);
+    } catch {}
   };
 
   const submitQuiz = () => {
@@ -197,14 +246,16 @@ export function QuizView() {
       return;
     }
 
+    const validatedAnswers = result.data;
     setIsCalculating(true);
-    // Show clear loading screen before results (as requested)
-    setTimeout(() => {
+    const encoded = encodeQuizAnswers(validatedAnswers);
+    submitTimerRef.current = window.setTimeout(() => {
       try {
-        localStorage.setItem('laptopmatch_latest_submission', JSON.stringify(answers));
+        localStorage.setItem('laptopmatch_latest_submission', JSON.stringify(validatedAnswers));
+        localStorage.setItem(STEP_STORAGE_KEY, '1');
       } catch {}
-      navigate('/results');
-    }, 1200);
+      navigate(`/results?q=${encoded}`);
+    }, 900);
   };
 
   const toggleBrand = (b: string) => {
@@ -255,14 +306,27 @@ export function QuizView() {
                 Question {currentStep} of {totalSteps}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={handleRestart}
-              className="text-xs font-medium text-stone-400 hover:text-stone-700 flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Restart</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {confirmReset && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="text-xs font-medium text-stone-400 hover:text-stone-700 cursor-pointer transition-colors"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleRestart}
+                className={`text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                  confirmReset ? 'text-rose-600 font-semibold hover:text-rose-700' : 'text-stone-400 hover:text-stone-700'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{confirmReset ? 'Confirm reset?' : 'Restart'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Progress Bar */}
@@ -294,13 +358,14 @@ export function QuizView() {
                 </p>
               </div>
 
-              <div className="space-y-2.5 pt-2">
+              <div role="radiogroup" aria-label="Course or field of study" className="space-y-2.5 pt-2">
                 {coursesList.map(c => {
                   const isSelected = answers.course === c.title;
                   return (
                     <button
                       key={c.title}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setAnswers(prev => ({ ...prev, course: c.title }))}
                       className={`w-full p-3.5 sm:p-4 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                         isSelected
@@ -341,13 +406,14 @@ export function QuizView() {
                 </p>
               </div>
 
-              <div className="space-y-2.5 pt-2">
+              <div role="radiogroup" aria-label="Primary laptop use" className="space-y-2.5 pt-2">
                 {mainUseList.map(m => {
                   const isSelected = answers.mainUse === m.title;
                   return (
                     <button
                       key={m.title}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setAnswers(prev => ({ ...prev, mainUse: m.title }))}
                       className={`w-full p-3.5 sm:p-4 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                         isSelected
@@ -397,11 +463,16 @@ export function QuizView() {
                 </div>
 
                 <div className="mt-6 px-2">
+                  <label htmlFor="quiz-budget-slider" className="sr-only">
+                    Maximum student budget in Indian Rupees
+                  </label>
                   <input
+                    id="quiz-budget-slider"
                     type="range"
                     min="35000"
                     max="160000"
                     step="5000"
+                    aria-label="Maximum student budget in Indian Rupees"
                     value={answers.budget}
                     onChange={(e) => setAnswers(prev => ({ ...prev, budget: parseInt(e.target.value, 10) }))}
                     className="w-full accent-stone-900 cursor-pointer h-2 bg-stone-200 rounded-lg"
@@ -447,13 +518,14 @@ export function QuizView() {
                 </p>
               </div>
 
-              <div className="space-y-2.5 pt-2">
+              <div role="radiogroup" aria-label="Gaming preference" className="space-y-2.5 pt-2">
                 {gamingList.map(g => {
                   const isSelected = answers.gamingPreference === g.title;
                   return (
                     <button
                       key={g.title}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setAnswers(prev => ({ ...prev, gamingPreference: g.title }))}
                       className={`w-full p-4 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                         isSelected
@@ -494,13 +566,14 @@ export function QuizView() {
                 </p>
               </div>
 
-              <div className="space-y-2.5 pt-2">
+              <div role="radiogroup" aria-label="Portability preference" className="space-y-2.5 pt-2">
                 {portabilityList.map(p => {
                   const isSelected = answers.portabilityPreference === p.title;
                   return (
                     <button
                       key={p.title}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setAnswers(prev => ({ ...prev, portabilityPreference: p.title }))}
                       className={`w-full p-4 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                         isSelected
@@ -541,13 +614,14 @@ export function QuizView() {
                 </p>
               </div>
 
-              <div className="space-y-2.5 pt-2">
+              <div role="radiogroup" aria-label="Battery preference" className="space-y-2.5 pt-2">
                 {batteryList.map(b => {
                   const isSelected = answers.batteryPreference === b.title;
                   return (
                     <button
                       key={b.title}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setAnswers(prev => ({ ...prev, batteryPreference: b.title }))}
                       className={`w-full p-4 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                         isSelected
@@ -588,13 +662,14 @@ export function QuizView() {
                 </p>
               </div>
 
-              <div className="space-y-2.5 pt-2">
+              <div role="radiogroup" aria-label="Primary decision priority" className="space-y-2.5 pt-2">
                 {priorityList.map(pr => {
                   const isSelected = answers.priorityFactor === pr.title;
                   return (
                     <button
                       key={pr.title}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setAnswers(prev => ({ ...prev, priorityFactor: pr.title }))}
                       className={`w-full p-4 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                         isSelected
@@ -635,13 +710,14 @@ export function QuizView() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
+              <div role="group" aria-label="Preferred laptop brands" className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
                 {brandsList.map(b => {
                   const isChecked = answers.preferredBrands.includes(b);
                   return (
                     <button
                       key={b}
                       type="button"
+                      aria-pressed={isChecked}
                       onClick={() => toggleBrand(b)}
                       className={`p-4 rounded-xl border text-center font-medium text-sm transition-all cursor-pointer ${
                         isChecked
@@ -677,13 +753,14 @@ export function QuizView() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+              <div role="group" aria-label="Required software packages" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
                 {softwareList.map(s => {
                   const isChecked = answers.requiredSoftware.includes(s);
                   return (
                     <button
                       key={s}
                       type="button"
+                      aria-pressed={isChecked}
                       onClick={() => toggleSoftware(s)}
                       className={`p-3.5 rounded-xl border text-left flex items-center justify-between text-xs font-semibold transition-all cursor-pointer ${
                         isChecked
