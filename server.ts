@@ -861,6 +861,23 @@ app.use('/api/*', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });
 });
 
+// JSON error handler for malformed payloads or unexpected API errors
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+  const status = typeof (err as { status?: number })?.status === 'number'
+    ? (err as { status: number }).status
+    : 500;
+  if (req.path.startsWith('/api/')) {
+    return res.status(status).json({
+      error: status === 400 ? 'Invalid request payload.' : 'An unexpected server error occurred.',
+      code: status === 400 ? 'BAD_REQUEST' : 'INTERNAL_ERROR'
+    });
+  }
+  next(err);
+});
+
 // ----------------------------------------------------
 // VITE MIDDLEWARE & STATIC SERVING
 // ----------------------------------------------------
